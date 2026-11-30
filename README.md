@@ -30,6 +30,9 @@ Docs:
   split of its tests into unit and functional tests and the version
   bump; the typed clocks, clock quality and the MSRP work are in core
   and avb)
+- [docs/RELEASE_3_1_0.md](docs/RELEASE_3_1_0.md) — the 3.1.0 release
+  summary across the statusbar repositories (this package carries only
+  the version bump; the Milan v1.3 work is in avb)
 
 ## Layout
 
