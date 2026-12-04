@@ -5,6 +5,7 @@ statusbar_add_module(
   NAME
   widget_bridge
   SOURCES
+  connection_model.cpp
   galaxy_widget_labels.cpp
   offline_scenes.cpp
   offline_service.cpp
@@ -15,10 +16,12 @@ statusbar_add_module(
   statusbar-galaxy_proxy
   statusbar::atdecc
   statusbar::atdecc_tools
+  statusbar::avtp
   statusbar::http
   statusbar::nanoavb
   statusbar::net
   TESTS
+  connection_model_test.cpp
   galaxy_widget_labels_test.cpp
   widget_bridge_test.cpp
   widget_json_test.cpp

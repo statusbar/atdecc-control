@@ -149,6 +149,46 @@
   .kp-grid button:active { background: var(--line); }
   .kp-grid .kp-enter { grid-row: span 2; background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 700; }
   .kp-grid .kp-done { color: var(--accent); font-weight: 600; }
+  /* Stream connections: a matrix (talker outputs across, listener inputs
+     down) and a list per listener input, over one store. */
+  #connections { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 1rem; }
+  #connections > summary { cursor: pointer; padding: 0.6rem 1rem; font-weight: 600; font-size: 0.95rem; list-style: none;
+                           display: flex; gap: 0.75rem; align-items: baseline; flex-wrap: wrap; }
+  #connections > summary::-webkit-details-marker { display: none; }
+  #connections > summary::before { content: "\25B8"; color: var(--dim); font-size: 0.8rem; }
+  #connections[open] > summary::before { content: "\25BE"; }
+  .connbar { margin-left: auto; display: flex; gap: 0.4rem; align-items: center; font-weight: 400; }
+  .connbar button { font: 0.75rem system-ui, sans-serif; color: var(--dim); background: var(--bg);
+                    border: 1px solid var(--line); border-radius: 6px; padding: 0.2rem 0.55rem; cursor: pointer; }
+  .connbar button.on { color: var(--accent); border-color: var(--accent); }
+  .connbody { border-top: 1px solid var(--line); padding: 0.6rem 1rem 0.9rem; overflow-x: auto; }
+  .connempty { color: var(--dim); font-size: 0.85rem; }
+  table.cm { border-collapse: collapse; font-size: 0.75rem; }
+  table.cm th { font-weight: 400; color: var(--dim); padding: 0.15rem 0.35rem; white-space: nowrap; }
+  table.cm th.ent { color: var(--text); font-weight: 600; border-bottom: 1px solid var(--line); }
+  table.cm th.col { writing-mode: vertical-rl; transform: rotate(180deg); text-align: left; max-height: 9rem; }
+  table.cm th.row { text-align: right; }
+  table.cm th.rowent { text-align: left; color: var(--text); font-weight: 600; padding-top: 0.5rem; }
+  table.cm td { padding: 1px; }
+  .cmcell { width: 22px; height: 18px; border-radius: 3px; border: 1px solid var(--line); background: var(--bg);
+            cursor: pointer; padding: 0; display: block; }
+  .cmcell.fit { border-color: var(--dim); }
+  .cmcell.fmt { border-color: var(--dim); border-style: dashed; }
+  .cmcell.no { opacity: 0.25; cursor: default; }
+  .cmcell.conn { background: var(--good); border-color: var(--good); }
+  .cmcell.busy { background: var(--accent); border-color: var(--accent); animation: wink 0.8s ease-in-out infinite alternate; }
+  .cmcell:not(.no):hover { outline: 2px solid var(--accent); }
+  .cl-ent { font-weight: 600; font-size: 0.85rem; margin: 0.5rem 0 0.2rem; }
+  .cl-row { display: flex; flex-wrap: wrap; gap: 0.35rem 0.75rem; align-items: center; padding: 0.3rem 0;
+            border-top: 1px solid var(--line); font-size: 0.8rem; }
+  .cl-name { min-width: 9rem; }
+  .cl-state { color: var(--dim); flex: 1 1 12rem; font-family: ui-monospace, monospace; font-size: 0.75rem; }
+  .cl-state.conn { color: var(--good); }
+  .cl-row select { max-width: 18rem; }
+  .cl-row button { font: 0.75rem system-ui, sans-serif; color: var(--text); background: var(--bg);
+                   border: 1px solid var(--line); border-radius: 6px; padding: 0.2rem 0.6rem; cursor: pointer; }
+  .cl-row button:hover { border-color: var(--accent); }
+  .cl-row button:disabled { opacity: 0.5; cursor: default; }
 </style>
 </head>
 <body>
@@ -165,6 +205,19 @@
     <button id="themebtn" title="Toggle light/dark">☾</button>
   </span>
 </header>
+<details id="connections" open hidden>
+  <summary>Connections <span class="count" id="conncount"></span>
+    <span class="connbar">
+      <select id="connkind" title="Which streams">
+        <option value="audio">audio</option><option value="clock">clock</option><option value="all">all</option>
+      </select>
+      <button id="connauto" title="Matrix on a wide screen, list on a narrow one">auto</button>
+      <button id="connmatrix">matrix</button>
+      <button id="connlist">list</button>
+    </span>
+  </summary>
+  <div class="connbody" id="connbody"></div>
+</details>
 <main id="entities"></main>
 <div id="log"></div>
 <script>
@@ -180,7 +233,9 @@ function connect() {
   ws.onclose = () => {
     statusEl.textContent = "reconnecting…"; statusEl.className = "";
     sceneBar.hidden = true;
-    entities.clear(); render();
+    connSection.hidden = true;
+    streams.clear(); conns.clear(); pendingReq.clear();
+    entities.clear(); render(); scheduleConnections();
     setTimeout(connect, 1500);
   };
   ws.onmessage = (event) => {
@@ -194,6 +249,13 @@ function handle(msg) {
   switch (msg.op) {
     case "hello":
       sceneBar.hidden = !msg.scenes;
+      connSection.hidden = !msg.connections;
+      break;
+    case "stream":
+    case "connection":
+    case "unconnected":
+    case "result":
+      handleConnectionMsg(msg);
       break;
     case "entity":
       entities.set(msg.entity, { info: msg, widgets: new Map(), interfaces: new Map() });
@@ -251,9 +313,11 @@ function handle(msg) {
     }
     case "entity_done":
       render();
+      scheduleConnections();
       break;
     case "departed":
       entities.delete(msg.entity);
+      forgetStreams(msg.entity);
       render();
       break;
     case "value": {
@@ -1163,6 +1227,256 @@ function updateWidget(entity, w) {
     }
   }
 }
+
+// ---- stream connections ----------------------------------------------------
+// The bridge sends every entity's streams ("stream") and every connection
+// ("connection" / "unconnected"); a browser asks "connect" / "disconnect"
+// and gets a "result" carrying its req id. Both views draw from this store;
+// whether a talker output fits a listener input is worked out here with the
+// bridge's rules (the bridge checks again before acting).
+const connSection = document.getElementById("connections");
+const connBody = document.getElementById("connbody");
+const connCount = document.getElementById("conncount");
+const connKind = document.getElementById("connkind");
+const streams = new Map();     // entity -> {in: Map(uid -> stream), out: Map(uid -> stream)}
+const conns = new Map();       // "listener|l_uid" -> {talker, t_uid}
+const pendingReq = new Map();  // req -> "listener|l_uid"
+let reqSeq = 0;
+let connView = "auto";
+try { connView = localStorage.getItem("wb-connview") || "auto"; } catch {}
+try { connKind.value = localStorage.getItem("wb-connkind") || "audio"; } catch {}
+
+const inKey = (entity, uid) => `${entity}|${uid}`;
+
+function handleConnectionMsg(msg) {
+  if (msg.op === "stream") {
+    if (!streams.has(msg.entity)) streams.set(msg.entity, { in: new Map(), out: new Map() });
+    streams.get(msg.entity)[msg.dir === "in" ? "in" : "out"].set(msg.uid, msg);
+  } else if (msg.op === "connection") {
+    conns.set(inKey(msg.listener, msg.l_uid), { talker: msg.talker, t_uid: msg.t_uid });
+  } else if (msg.op === "unconnected") {
+    conns.delete(inKey(msg.listener, msg.l_uid));
+  } else if (msg.op === "result") {
+    pendingReq.delete(msg.req);
+    if (!msg.ok) {
+      logEl.textContent = `connection: ${msg.text}`;
+      setTimeout(() => { logEl.textContent = ""; }, 6000);
+    }
+  }
+  scheduleConnections();
+}
+
+// A departed listener takes its inputs with it; connections to a departed
+// talker stay (a Milan listener stays bound while its talker is away).
+function forgetStreams(entity) {
+  streams.delete(entity);
+  for (const k of [...conns.keys()]) if (k.startsWith(`${entity}|`)) conns.delete(k);
+  scheduleConnections();
+}
+
+// ---- fit, as the bridge works it out ----
+const AM824_UT = 0x20000000n, AM824_DBS = 0xFF00000000n, AM824_MBLA = 0xFF00n;
+const AAF_UT = 0x0010000000000000n, AAF_CH = 0x00000000FFC00000n;
+const big = (hex) => { try { return BigInt(hex); } catch { return 0n; } };
+const isAm824 = (f) => ((f >> 48n) & 0xFFFFn) === 0x00A0n;
+const isAaf = (f) => (f >> 56n) === 0x02n;
+function covers(listedHex, wantedHex) {
+  const l = big(listedHex), w = big(wantedHex);
+  if (isAm824(l) && isAm824(w)) {
+    if ((l & AM824_UT) === 0n) return l === w;
+    const apart = AM824_UT | AM824_DBS | AM824_MBLA;
+    const ch = (w & AM824_DBS) >> 32n;
+    return (w & AM824_UT) === 0n && (l & ~apart) === (w & ~apart) && ch >= 1n && ch <= ((l & AM824_DBS) >> 32n);
+  }
+  if (isAaf(l) && isAaf(w)) {
+    if ((w & AAF_UT) !== 0n) return false;
+    if ((l & AAF_UT) === 0n) return l === w;
+    const apart = AAF_UT | AAF_CH;
+    const ch = (w & AAF_CH) >> 22n;
+    return (l & ~apart) === (w & ~apart) && ch >= 1n && ch <= ((l & AAF_CH) >> 22n);
+  }
+  return l === w;
+}
+function fit(out, inp) {
+  if (out.kind !== inp.kind) return "no";
+  if (covers(inp.format, out.format)) return "fit";
+  return (inp.formats || []).some((f) => covers(f, out.format)) ? "fmt" : "no";
+}
+const FIT_TEXT = { fit: "connect", fmt: "set the input's format, then connect", no: "the input takes no format of this output" };
+
+// ---- requests ----
+function requestConnection(op, listener, lUid, talker, tUid) {
+  const req = `c${++reqSeq}`;
+  pendingReq.set(req, inKey(listener, lUid));
+  const msg = { op, req, listener, l_uid: lUid };
+  if (op === "connect") Object.assign(msg, { talker, t_uid: tUid });
+  send(msg);
+  scheduleConnections();
+}
+function isBusy(listener, lUid) {
+  const k = inKey(listener, lUid);
+  return [...pendingReq.values()].includes(k);
+}
+function entityName(id) {
+  const e = entities.get(id);
+  return (e && e.info.name) || id;
+}
+function streamName(s, dir) { return s.name || `${dir === "in" ? "input" : "output"} ${s.uid}`; }
+function talkerText(c) {
+  const s = streams.get(c.talker);
+  const out = s && s.out.get(c.t_uid);
+  const who = entities.has(c.talker) ? entityName(c.talker) : `${c.talker} (absent)`;
+  return `${who} : ${out ? streamName(out, "out") : `output ${c.t_uid}`}`;
+}
+function askDisconnect(listener, lUid) {
+  const c = conns.get(inKey(listener, lUid));
+  if (c && confirm(`Disconnect ${talkerText(c)} from ${entityName(listener)}?`)) {
+    requestConnection("disconnect", listener, lUid);
+  }
+}
+
+// ---- views ----
+let connScheduled = false;
+function scheduleConnections() {
+  if (connScheduled) return;
+  connScheduled = true;
+  requestAnimationFrame(() => { connScheduled = false; renderConnections(); });
+}
+const wanted = (s) => connKind.value === "all" || s.kind === connKind.value;
+function sortedEntities(dir) {
+  return [...streams.entries()]
+    .map(([id, s]) => [id, [...s[dir].values()].filter(wanted).sort((a, b) => a.uid - b.uid)])
+    .filter(([, list]) => list.length)
+    .sort((a, b) => natKey(entityName(a[0])) < natKey(entityName(b[0])) ? -1 : 1);
+}
+function renderConnections() {
+  connCount.textContent = conns.size ? String(conns.size) : "";
+  for (const [id, btn] of [["auto", connAutoBtn], ["matrix", connMatrixBtn], ["list", connListBtn]]) {
+    btn.classList.toggle("on", connView === id);
+  }
+  const outs = sortedEntities("out"), ins = sortedEntities("in");
+  connBody.textContent = "";
+  if (!outs.length || !ins.length) {
+    const p = document.createElement("div");
+    p.className = "connempty";
+    p.textContent = "No talker outputs and listener inputs of this kind yet.";
+    connBody.appendChild(p);
+    return;
+  }
+  const useList = connView === "list" || (connView === "auto" && window.innerWidth < 760);
+  connBody.appendChild(useList ? buildConnList(outs, ins) : buildConnMatrix(outs, ins));
+}
+
+function buildConnMatrix(outs, ins) {
+  const table = document.createElement("table");
+  table.className = "cm";
+  const head1 = table.insertRow(), head2 = table.insertRow();
+  head1.appendChild(document.createElement("th"));
+  head2.appendChild(document.createElement("th"));
+  for (const [id, list] of outs) {
+    const th = document.createElement("th");
+    th.className = "ent"; th.colSpan = list.length; th.textContent = entityName(id);
+    head1.appendChild(th);
+    for (const s of list) {
+      const c = document.createElement("th");
+      c.className = "col"; c.textContent = streamName(s, "out");
+      head2.appendChild(c);
+    }
+  }
+  const columns = outs.flatMap(([id, list]) => list.map((s) => [id, s]));
+  for (const [lid, list] of ins) {
+    const er = table.insertRow();
+    const eh = document.createElement("th");
+    eh.className = "rowent"; eh.colSpan = columns.length + 1; eh.textContent = entityName(lid);
+    er.appendChild(eh);
+    for (const inp of list) {
+      const row = table.insertRow();
+      const rh = document.createElement("th");
+      rh.className = "row"; rh.textContent = streamName(inp, "in");
+      row.appendChild(rh);
+      for (const [tid, out] of columns) row.insertCell().appendChild(matrixCell(tid, out, lid, inp));
+    }
+  }
+  return table;
+}
+
+function matrixCell(tid, out, lid, inp) {
+  const cell = document.createElement("button");
+  const c = conns.get(inKey(lid, inp.uid));
+  const connected = c && c.talker === tid && c.t_uid === out.uid;
+  const f = fit(out, inp);
+  const state = isBusy(lid, inp.uid) ? "busy" : connected ? "conn" : f;
+  cell.className = `cmcell ${state}`;
+  cell.title = connected ? `connected: ${streamName(out, "out")} → ${streamName(inp, "in")} (click to disconnect)`
+                         : `${streamName(out, "out")} → ${streamName(inp, "in")}: ${FIT_TEXT[f]}`;
+  cell.onclick = () => {
+    if (state === "busy" || state === "no") return;
+    if (connected) askDisconnect(lid, inp.uid);
+    else requestConnection("connect", lid, inp.uid, tid, out.uid);
+  };
+  return cell;
+}
+
+function buildConnList(outs, ins) {
+  const box = document.createElement("div");
+  for (const [lid, list] of ins) {
+    const h = document.createElement("div");
+    h.className = "cl-ent"; h.textContent = entityName(lid);
+    box.appendChild(h);
+    for (const inp of list) box.appendChild(listRow(outs, lid, inp));
+  }
+  return box;
+}
+
+function listRow(outs, lid, inp) {
+  const row = document.createElement("div");
+  row.className = "cl-row";
+  const name = document.createElement("span");
+  name.className = "cl-name"; name.textContent = streamName(inp, "in");
+  const c = conns.get(inKey(lid, inp.uid));
+  const state = document.createElement("span");
+  state.className = c ? "cl-state conn" : "cl-state";
+  state.textContent = isBusy(lid, inp.uid) ? "working…" : c ? `← ${talkerText(c)}` : "not connected";
+  const pick = document.createElement("select");
+  pick.appendChild(new Option("connect to…", ""));
+  for (const [tid, list] of outs) {
+    for (const out of list) {
+      const f = fit(out, inp);
+      if (f === "no") continue;
+      const label = `${entityName(tid)} : ${streamName(out, "out")}${f === "fmt" ? " (sets format)" : ""}`;
+      pick.appendChild(new Option(label, `${tid}|${out.uid}`));
+    }
+  }
+  pick.onchange = () => {
+    if (!pick.value) return;
+    const [tid, uid] = pick.value.split("|");
+    requestConnection("connect", lid, inp.uid, tid, Number(uid));
+  };
+  const drop = document.createElement("button");
+  drop.textContent = "disconnect";
+  drop.disabled = !c || isBusy(lid, inp.uid);
+  drop.onclick = () => askDisconnect(lid, inp.uid);
+  row.append(name, state, pick, drop);
+  return row;
+}
+
+const connAutoBtn = document.getElementById("connauto");
+const connMatrixBtn = document.getElementById("connmatrix");
+const connListBtn = document.getElementById("connlist");
+for (const [id, btn] of [["auto", connAutoBtn], ["matrix", connMatrixBtn], ["list", connListBtn]]) {
+  btn.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    connView = id;
+    try { localStorage.setItem("wb-connview", id); } catch {}
+    scheduleConnections();
+  });
+}
+connKind.addEventListener("click", (ev) => ev.stopPropagation());
+connKind.addEventListener("change", () => {
+  try { localStorage.setItem("wb-connkind", connKind.value); } catch {}
+  scheduleConnections();
+});
+window.addEventListener("resize", scheduleConnections);
 
 connect();
 </script>

@@ -222,6 +222,20 @@ so widgets show the device's actual state, not authored defaults. SETs
 round-trip through AECP (the confirming broadcast comes from the
 device's response); other controllers' changes arrive as unsolicited
 notifications and fan out to every connected client.
+Stream connections (both views over one store): a matrix of talker
+outputs across and listener inputs down, and a list per listener input
+for narrow screens, chosen by width or by hand. The bridge sends every
+built entity's STREAM_INPUTs and STREAM_OUTPUTs (`stream`) and every
+connection it learns of from any controller's ACMP traffic or its own
+GET_RX_STATE probes (`connection`, `unconnected`); a browser asks
+`connect` or `disconnect` with a `req` id and gets a `result`. A cell
+or choice shows whether the talker output fits the listener input now,
+fits once the listener's format is set to one it lists (the bridge
+sends SET_STREAM_FORMAT, then CONNECT_RX), or does not fit (AM824 and
+AAF "up to" channel counts are read as such). One request at a time per
+listener input; disconnecting asks first, since nothing is acquired. A
+connection to a talker that has gone stays shown, as a Milan listener
+stays bound to it. `hello` carries `"connections": true`.
 Each entity's AVB_INTERFACE descriptors are shown as a gPTP panel —
 the authored port identity plus the live GET_AVB_INFO state
 (grandmaster, AS-capable/gPTP/SRP/link flags, propagation delay, MSRP

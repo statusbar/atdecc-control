@@ -60,6 +60,9 @@ WidgetBridge::WidgetBridge(std::unique_ptr<ControllerService> service, WidgetBri
     , max_ws_payload_{config.limits.max_response_head > 16 ? config.limits.max_response_head - 16 : 0}
 {
     (void)http_.add_ws_route(ws_path_, *this);
+    // Read each new listener's inputs at discovery (GET_RX_STATE), so its
+    // connections are known before any controller changes them.
+    ctrl_.set_auto_probe_rx_state(true);
 }
 
 auto WidgetBridge::valid() const -> bool
@@ -72,12 +75,97 @@ auto WidgetBridge::valid() const -> bool
 void WidgetBridge::pump(std::int64_t now_ns)
 {
     for (auto const& event : ctrl_.drain_events()) {
+        observe_connections(event, now_ns);
         handle_event(event, now_ns);
     }
     reconcile_entities(now_ns);
     pump_control_sweeps(now_ns);
     pump_avb_info(now_ns);
+    pump_connections();
     flush_outboxes();
+}
+
+// ---- stream connections -----------------------------------------------------
+
+void WidgetBridge::observe_connections(ControllerEvent const& event, std::int64_t now_ns)
+{
+    carry_out(connections_.observe(event), now_ns);
+}
+
+void WidgetBridge::pump_connections()
+{
+    sync_connection_entities();
+    replay_connections();
+}
+
+void WidgetBridge::sync_connection_entities()
+{
+    for (auto const& [id, entity] : entities_) {
+        if (!connections_.knows(id)) {
+            for (auto const& message : connections_.add_entity(id, streams_of(ctrl_.cached_descriptors(id)))) {
+                broadcast(message);
+            }
+        }
+    }
+    for (auto const& id : connections_.entity_ids()) {
+        if (!entities_.contains(id)) {
+            connections_.remove_entity(id);
+        }
+    }
+}
+
+void WidgetBridge::replay_connections()
+{
+    for (auto& [slot, client] : clients_) {
+        if (!client.connections_replayed) {
+            client.connections_replayed = true;
+            std::ranges::move(connections_.replay(), std::back_inserter(client.outbox));
+        }
+    }
+}
+
+void WidgetBridge::carry_out(ModelOutput const& output, std::int64_t now_ns)
+{
+    for (auto const& out : output.messages) {
+        if (out.slot.has_value()) {
+            send_to(*out.slot, out.message);
+        } else {
+            broadcast(out.message);
+        }
+    }
+    for (auto const& action : output.actions) {
+        ctrl_.dispatch(action, now_ns);
+    }
+}
+
+auto WidgetBridge::connection_request(std::size_t slot, JsonMessage const& msg) -> std::optional<ConnectionRequest>
+{
+    auto const listener = msg.hex64_of("listener");
+    auto const listener_uid = msg.number_of("l_uid");
+    if (!listener.has_value() || !listener_uid.has_value()) {
+        return std::nullopt;
+    }
+    return ConnectionRequest{
+        .slot = slot,
+        .req = std::string{msg.string_of("req").value_or("")},
+        .talker =
+            Endpoint{Eui64{}.from_uint64(msg.hex64_of("talker").value_or(0)), std::uint16_t(msg.number_of("t_uid").value_or(0))},
+        .listener = Endpoint{Eui64{}.from_uint64(*listener), std::uint16_t(*listener_uid)}};
+}
+
+auto WidgetBridge::handle_connection_op(std::size_t slot, JsonMessage const& msg) -> bool
+{
+    auto const op = msg.string_of("op").value_or("");
+    if (op != "connect" && op != "disconnect") {
+        return false;
+    }
+    auto const request = connection_request(slot, msg);
+    if (!request.has_value()) {
+        send_to(slot, message_result(msg.string_of("req").value_or(""), false, "incomplete request"));
+    } else {
+        carry_out(op == "connect" ? connections_.connect(*request) : connections_.disconnect(*request), 0);
+    }
+    return true;
 }
 
 void WidgetBridge::refresh_entity_values(std::int64_t now_ns)
@@ -993,33 +1081,42 @@ void WidgetBridge::on_ws_message(std::size_t slot, std::span<std::uint8_t const>
     auto const msg = json_scan(std::string_view{reinterpret_cast<char const*>(payload.data()), payload.size()});
     if (!msg.has_value()) {
         send_to(slot, message_error("malformed message", Eui64{}, -1));
-        flush_outboxes();
-        return;
+    } else if (!handle_connection_op(slot, *msg)) {
+        handle_widget_op(slot, *msg);
     }
-    auto const op = msg->string_of("op").value_or("");
-    auto const entity = msg->hex64_of("entity");
-    auto const control = msg->number_of("control");
-    auto const d = msg->string_of("d").value_or("ctl");
-    auto const address = d == "sel" ? WidgetAddress::selector : (d == "mx" ? WidgetAddress::matrix : WidgetAddress::control);
-    auto const cell = std::int64_t(msg->number_of("at").value_or(-1.0));
+    flush_outboxes();
+}
+
+auto WidgetBridge::address_of(JsonMessage const& msg) -> WidgetAddress
+{
+    auto const d = msg.string_of("d").value_or("ctl");
+    return d == "sel" ? WidgetAddress::selector : (d == "mx" ? WidgetAddress::matrix : WidgetAddress::control);
+}
+
+void WidgetBridge::handle_widget_op(std::size_t slot, JsonMessage const& msg)
+{
+    auto const op = msg.string_of("op").value_or("");
+    auto const entity = msg.hex64_of("entity");
+    auto const control = msg.number_of("control");
+    auto const address = address_of(msg);
 
     if (op == "refresh") {
         replay_entities_to(slot);
-    } else if ((op == "open" || op == "close") && entity.has_value() && msg->string_of("group").has_value()) {
+        clients_[slot].connections_replayed = false;  // and the streams and connections, next pump
+    } else if ((op == "open" || op == "close") && entity.has_value() && msg.string_of("group").has_value()) {
         Eui64 group_target{};
         group_target.from_uint64(*entity);
-        handle_client_group(slot, group_target, std::string(*msg->string_of("group")), op == "open");
+        handle_client_group(slot, group_target, std::string(*msg.string_of("group")), op == "open");
     } else if (op == "get" && entity.has_value() && control.has_value()) {
         handle_client_get(slot, *entity, std::int64_t(*control), address, 0);
-    } else if (op == "set" && entity.has_value() && control.has_value() && msg->array_of("values") != nullptr) {
-        auto const& values = msg->array_of("values")->numbers;
-        handle_client_set(slot, *entity, std::int64_t(*control), address, cell, values, 0);
-    } else if (op == "rename" && entity.has_value() && control.has_value() && msg->string_of("name").has_value()) {
-        handle_client_rename(slot, *entity, std::int64_t(*control), address, *msg->string_of("name"), 0);
+    } else if (op == "set" && entity.has_value() && control.has_value() && msg.array_of("values") != nullptr) {
+        auto const cell = std::int64_t(msg.number_of("at").value_or(-1.0));
+        handle_client_set(slot, *entity, std::int64_t(*control), address, cell, msg.array_of("values")->numbers, 0);
+    } else if (op == "rename" && entity.has_value() && control.has_value() && msg.string_of("name").has_value()) {
+        handle_client_rename(slot, *entity, std::int64_t(*control), address, *msg.string_of("name"), 0);
     } else {
         send_to(slot, message_error("unknown or incomplete op", Eui64{}, -1));
     }
-    flush_outboxes();
 }
 
 void WidgetBridge::handle_client_get(
@@ -1386,14 +1483,20 @@ auto WidgetBridge::message_hello() const -> std::string
     std::string out;
     JsonWriter w{out};
     w.begin_object();
+    write_hello_fields(w);
+    w.end_object();
+    return out;
+}
+
+void WidgetBridge::write_hello_fields(JsonWriter& w) const
+{
     w.field("op", "hello");
     w.field("version", std::int64_t{1});
     w.field("entities", std::int64_t(entities_.size()));
+    w.field("connections", true);  // stream/connection ops and the connect/disconnect requests
     if (scene_endpoints_) {
         w.field("scenes", true);
     }
-    w.end_object();
-    return out;
 }
 
 //

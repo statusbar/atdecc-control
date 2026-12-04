@@ -29,13 +29,16 @@
 #include "statusbar/atdecc_tools/atdecc_controller_simple.hpp"
 #include "statusbar/http/http_server.hpp"
 #include "statusbar/http/http_static.hpp"
+#include "statusbar/widget_bridge/connection_model.hpp"
 #include "statusbar/widget_bridge/widget_controls.hpp"
+#include "statusbar/widget_bridge/widget_json.hpp"
 #include "statusbar/widget_bridge/widget_labels.hpp"
 
 #include <cstdint>
 #include <deque>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -198,6 +201,8 @@ class WidgetBridge : public http::WsEndpoint
     void set_scene_endpoints() { scene_endpoints_ = true; }
 
     [[nodiscard]] auto entities() const -> std::map<ieee::Eui64, EntityWidgets> const& { return entities_; }
+    /// The stream connections the bridge knows (docs: connection management).
+    [[nodiscard]] auto connections() const -> ConnectionModel const& { return connections_; }
     [[nodiscard]] auto client_count() const -> std::size_t { return clients_.size(); }
 
     // -- WsEndpoint --
@@ -213,9 +218,25 @@ class WidgetBridge : public http::WsEndpoint
         /// open (entity id -> group names). Widget specs and value pushes
         /// for a jumbo entity reach only clients with the group open.
         std::map<std::uint64_t, std::set<std::string>> open_groups;
+        /// The streams and connections have been replayed to this client.
+        bool connections_replayed = false;
     };
 
     void handle_event(atdecc_tools::ControllerEvent const& event, std::int64_t now_ns);
+
+    // -- stream connections (ConnectionModel) --
+    void observe_connections(atdecc_tools::ControllerEvent const& event, std::int64_t now_ns);
+    /// Keep the model's entities in step with the built ones, and replay
+    /// streams and connections to clients that have not had them.
+    void pump_connections();
+    void sync_connection_entities();
+    void replay_connections();
+    /// Send the model's messages and dispatch its actions.
+    void carry_out(ModelOutput const& output, std::int64_t now_ns);
+    /// A client's "connect" or "disconnect"; false for any other op.
+    auto handle_connection_op(std::size_t slot, JsonMessage const& msg) -> bool;
+    [[nodiscard]] static auto connection_request(std::size_t slot, JsonMessage const& msg) -> std::optional<ConnectionRequest>;
+    void handle_widget_op(std::size_t slot, JsonMessage const& msg);
     /// Where a CONTROL value payload came from — decides whether an
     /// unchanged value still broadcasts (see the definition).
     enum class ValueSource : std::uint8_t
@@ -246,6 +267,7 @@ class WidgetBridge : public http::WsEndpoint
     void replay_entities_to(std::size_t slot);
 
     [[nodiscard]] auto message_hello() const -> std::string;
+    void write_hello_fields(JsonWriter& w) const;
     [[nodiscard]] static auto message_entity(EntityWidgets const& e) -> std::string;
     [[nodiscard]] static auto message_widget(EntityWidgets const& e, WidgetSpec const& w) -> std::string;
     [[nodiscard]] auto message_groups(EntityWidgets const& e) const -> std::vector<std::string>;
@@ -263,6 +285,7 @@ class WidgetBridge : public http::WsEndpoint
         selector,
         matrix,
     };
+    [[nodiscard]] static auto address_of(JsonMessage const& msg) -> WidgetAddress;
     void handle_client_get(
         std::size_t slot, std::uint64_t entity_id, std::int64_t control_index, WidgetAddress address, std::int64_t now_ns);
     void handle_client_set(
@@ -300,6 +323,7 @@ class WidgetBridge : public http::WsEndpoint
     [[nodiscard]] static auto message_avb_info(EntityWidgets const& e, InterfaceInfo const& iface) -> std::string;
 
     atdecc_tools::ControllerSimple ctrl_;
+    ConnectionModel connections_;
     http::HttpServer http_;
     std::string ws_path_;
     WidgetLabelProvider* labels_ = nullptr;

@@ -9,6 +9,7 @@
 // network, no hardware.
 
 #include "statusbar/atdecc/atdecc.hpp"
+#include "statusbar/atdecc/atdecc_acmp_pdu.hpp"
 #include "statusbar/atdecc/atdecc_aem_command.hpp"
 #include "statusbar/atdecc/atdecc_aem_control_accessors.hpp"
 #include "statusbar/atdecc/atdecc_aem_control_types.hpp"
@@ -23,6 +24,7 @@
 #include <unistd.h>
 
 #include <array>
+#include <format>
 #include <memory>
 #include <set>
 #include <string>
@@ -1355,6 +1357,37 @@ TEST(widget_bridge, late_client_gets_replay_and_refresh)
     late.send_text_frame("{nope");
     texts = collect(h, late, 3);
     EXPECT_TRUE(!find_op(texts, "error", "malformed").empty());
+}
+
+// Stream connections over the WebSocket: hello says the bridge has them, a
+// connection another controller makes reaches the browser, and a request for
+// streams the bridge does not know is answered with a refusal carrying its id.
+TEST(widget_bridge, connections_reach_the_browser_and_requests_are_answered)
+{
+    Harness h;
+    h.fake->add_entity(DEVICE);
+    h.turns(20);
+    WsClient client{h.addr()};
+    EXPECT_TRUE(client.fd >= 0 && upgrade(h, client));
+    EXPECT_TRUE(!find_op(collect(h, client, 5), "hello", "\"connections\":true").empty());
+
+    Eui64 const listener{0x00, 0x11, 0x22, 0xFF, 0xFE, 0x00, 0x00, 0x07};
+    AcmpDu acmp{};
+    acmp.set_message_type(ACMP_MESSAGE_TYPE_CONNECT_RX_RESPONSE);
+    acmp.set_status(ACMP_STATUS_SUCCESS);
+    acmp.talker_entity_id = DEVICE;
+    acmp.listener_entity_id = listener;
+    acmp.listener_unique_id = 1;
+    h.fake->sink().on_acmp_observed(acmp);
+    EXPECT_TRUE(!find_op(collect(h, client, 3), "connection", "\"l_uid\":1").empty());
+
+    client.send_text_frame(std::format(
+        R"({{"op":"connect","req":"q1","talker":"0x{:016x}","t_uid":0,"listener":"0x{:016x}","l_uid":0}})",
+        DEVICE.to_uint64(),
+        listener.to_uint64()));
+    EXPECT_TRUE(!find_op(collect(h, client, 3), "result", "\"req\":\"q1\",\"ok\":false").empty());
+    client.send_text_frame(R"({"op":"disconnect","req":"q2"})");
+    EXPECT_TRUE(!find_op(collect(h, client, 3), "result", "incomplete request").empty());
 }
 
 namespace {
