@@ -700,11 +700,12 @@ struct Harness
     std::unique_ptr<WidgetBridge> bridge;
     int64_t now = 1'000'000;
 
-    Harness()
+    explicit Harness(net::SocketAddress const& bind = net::SocketAddress::ipv4_loopback(0))
     {
         auto svc = std::make_unique<FakeService>();
         fake = svc.get();
         WidgetBridgeConfig config;
+        config.bind = bind;
         config.limits.max_connections = 4;
         config.labels = &labels;
         bridge = std::make_unique<WidgetBridge>(std::move(svc), config);
@@ -1357,6 +1358,38 @@ TEST(widget_bridge, late_client_gets_replay_and_refresh)
     late.send_text_frame("{nope");
     texts = collect(h, late, 3);
     EXPECT_TRUE(!find_op(texts, "error", "malformed").empty());
+}
+
+/// Whether a socket can bind ::1 here: the host has IPv6 loopback.
+auto host_has_ipv6_loopback() -> bool
+{
+    auto const at = net::SocketAddress::ipv6_loopback(0);
+    int const fd = ::socket(AF_INET6, SOCK_STREAM, 0);
+    bool const bound = fd >= 0 && ::bind(fd, at.sockaddr(), at.length()) == 0;
+    if (fd >= 0) {
+        ::close(fd);
+    }
+    return bound;
+}
+
+// On every address of the host (the tool's binding), a browser reaches the
+// bridge by IPv4 and, where the host has IPv6 loopback, by IPv6 too: a .local
+// name gives it both and Safari tries IPv6 first.
+TEST(widget_bridge, every_address_takes_ipv4_and_ipv6_browsers)
+{
+    Harness h{all_interfaces_address(0)};
+    std::uint16_t const port = h.addr().port();
+    WsClient by_ipv4{net::SocketAddress::ipv4_loopback(port)};
+    EXPECT_TRUE(by_ipv4.fd >= 0);
+    EXPECT_TRUE(upgrade(h, by_ipv4));
+    EXPECT_TRUE(!find_op(collect(h, by_ipv4, 3), "hello").empty());
+    if (!host_has_ipv6_loopback()) {
+        return;
+    }
+    WsClient by_ipv6{net::SocketAddress::ipv6_loopback(port)};
+    EXPECT_TRUE(by_ipv6.fd >= 0);
+    EXPECT_TRUE(upgrade(h, by_ipv6));
+    EXPECT_TRUE(!find_op(collect(h, by_ipv6, 3), "hello").empty());
 }
 
 // Stream connections over the WebSocket: hello says the bridge has them, a

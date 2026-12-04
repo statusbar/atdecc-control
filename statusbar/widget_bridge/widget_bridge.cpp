@@ -9,10 +9,15 @@
 #include "statusbar/nanoavb/nanoavb_aem_symbols.hpp"
 #include "statusbar/widget_bridge/widget_json.hpp"
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <cstring>
 #include <format>
 #include <utility>
+
+#include <netinet/in.h>
+#include <sys/socket.h>
 
 namespace statusbar::widget_bridge {
 
@@ -20,6 +25,29 @@ using namespace statusbar::atdecc;
 using namespace statusbar::atdecc::aem;
 using namespace statusbar::atdecc_tools;
 using ieee::Eui64;
+
+namespace {
+
+/// Whether a new IPv6 socket here also takes IPv4 connections. False where
+/// IPv6 sockets cannot be made at all.
+auto ipv6_socket_takes_ipv4() -> bool
+{
+    int const fd = ::socket(AF_INET6, SOCK_STREAM, 0);
+    int v6only = 1;
+    socklen_t len = sizeof(v6only);
+    bool const asked = fd >= 0 && ::getsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, &len) == 0;
+    if (fd >= 0) {
+        ::close(fd);
+    }
+    return asked && v6only == 0;
+}
+
+}  // namespace
+
+auto all_interfaces_address(std::uint16_t const port) -> net::SocketAddress
+{
+    return ipv6_socket_takes_ipv4() ? net::SocketAddress::ipv6_any(port) : net::SocketAddress::ipv4_any(port);
+}
 
 auto EntityWidgets::find(std::uint16_t control_index) -> WidgetSpec*
 {

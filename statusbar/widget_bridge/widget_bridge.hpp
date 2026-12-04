@@ -57,6 +57,13 @@ struct WidgetBridgeConfig
     WidgetLabelProvider* labels = nullptr;
 };
 
+/// Every address of the host on @p port, for a bridge that serves the
+/// network: the IPv6 wildcard (::) where an IPv6 socket also takes IPv4
+/// connections (IPV6_V6ONLY off, the usual default), so a browser
+/// reaches it by either address of a .local name; otherwise, and on a host
+/// without IPv6, the IPv4 wildcard (0.0.0.0).
+[[nodiscard]] auto all_interfaces_address(std::uint16_t port) -> net::SocketAddress;
+
 /// One CONTROL or SIGNAL_SELECTOR descriptor projected for the widget
 /// layer. A selector widget is always a select: its options index the
 /// descriptor's authored source list (labels resolved from the source
