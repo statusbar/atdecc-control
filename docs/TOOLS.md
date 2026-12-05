@@ -110,7 +110,8 @@ production site,
 ## statusbar-nadia-cp-proxy (`nadia_proxy`)
 
 The Nadia CP (Meyer LCS Core) companion ATDECC entity: every control
-point of the loaded mixer design as an AEM CONTROL (PLAN.md §13).
+point of the loaded mixer design as an AEM CONTROL
+([history/PLAN.md](history/PLAN.md) §13).
 
 ```
 statusbar-nadia-cp-proxy <nadia-host> <nadia-entity-id> <interface>
@@ -138,7 +139,15 @@ reply instead of treating it as a control report.
 
 ## statusbar-galaxy-aem (`galaxy_proxy`)
 
-Writes the generated `.aem` blob / dumps the descriptor set.
+Writes the galaxy proxy's generated model as a `.aem` blob, or prints
+its descriptor counts and binding coverage.
+
+```
+statusbar-galaxy-aem <out.aem>    write the blob
+statusbar-galaxy-aem --summary    print the counts, write nothing
+```
+
+The blob is what `statusbar-widget-bridge --offline` serves.
 
 ## statusbar-aem-control (statusbar-avb repo)
 
@@ -198,12 +207,44 @@ the same fingerprint-keyed directory.
 
     statusbar-widget-bridge <interface> [--port n] [--manifest path]
         [--backend raw|avb] [--controller-id 0x...]
+    statusbar-widget-bridge --offline <blob.aem> [--port n] [--manifest path]
+    statusbar-widget-bridge --offline-store <dir> <fingerprint> [...]
+    statusbar-widget-bridge --offline-galaxy [GX-408|GX-816|GX-816-AES3] [...]
 
-The M8 web control surface (PLAN §12): runs a statusbar ATDECC
-controller on `<interface>`, serves HTTP (port 8080 by default) with
-the WS subprotocol `statusbar.widgets.v1` on `/ws`, and projects every
-discovered entity's CONTROL, SIGNAL_SELECTOR, and MATRIX descriptors
-as live widgets:
+The web control surface: runs a statusbar ATDECC controller on
+`<interface>`, serves HTTP with the WS subprotocol
+`statusbar.widgets.v1` on `/ws`, and projects every discovered entity's
+CONTROL, SIGNAL_SELECTOR, and MATRIX descriptors as live widgets. The
+design and the WS messages are in [DESIGN.md](DESIGN.md#the-web-ui-widget_bridge).
+The statusbar Pi 5 image runs it as `statusbar-widget-bridge.service`
+on port 80 (see OPERATIONS.md).
+
+| Option | Default | Meaning |
+|---|---|---|
+| `<interface>` | — | network interface for the ATDECC control plane; not given in offline mode |
+| `--port n` | `8080` | HTTP and WebSocket port |
+| `--manifest path` | none | static site manifest; without it only `/ws` is served |
+| `--backend raw\|avb` | `avb` on macOS, `raw` elsewhere | `raw` runs statusbar's own controller on a raw L2 socket (needs CAP_NET_RAW or root); `avb` uses the macOS AVB framework and exists only there |
+| `--controller-id 0x...` | `0x70B3D5EDC2100001` | this controller's entity ID, in hex; give each bridge on one network its own |
+| `--offline <blob.aem>` | — | no network: serve the model in a `.aem` descriptor image |
+| `--offline-store <dir> <fp>` | — | no network: serve the model stored under fingerprint `<fp>` in a model store |
+| `--offline-galaxy [model]` | `GX-816` | no network: serve the generated galaxy proxy model, plus the scene endpoints |
+
+The server listens on every address of the host. Where a new IPv6
+socket also takes IPv4 connections (on Linux, the default
+`net.ipv6.bindv6only=0`), it binds the IPv6 wildcard `[::]`, so browsers
+reach it by IPv4, by IPv6 and by IPv6 link-local address, and a `.local`
+name that resolves to IPv6 first works too. Where it cannot, or the host
+has no IPv6, it binds `0.0.0.0`. The start line says which:
+
+    widget bridge on eth0: http://[::]:8080/  ws://[::]:8080/ws (every address)
+
+The bridge takes up to 16 HTTP connections at once and request bodies up
+to 1 MiB (a full scene is about 100 KiB). Ctrl-C (SIGINT or SIGTERM)
+stops it. It exits with status 2 on a bad command line and 1 when the
+manifest, the backend, the offline model or the port cannot be opened.
+
+What the widgets show:
 
 - linear controls as sliders with unit suffixes (two-state ones,
   including the AEM 0/255 convention, as toggles; small discrete
@@ -217,7 +258,7 @@ as live widgets:
   output headers, and click-to-set cells;
 - UTF8 as read-only text; everything else listed as opaque.
 
-At connect the bridge sweeps every control's live value (PLAN §12.6),
+At connect the bridge sweeps every control's live value,
 so widgets show the device's actual state, not authored defaults. SETs
 round-trip through AECP (the confirming broadcast comes from the
 device's response); other controllers' changes arrive as unsolicited
@@ -245,10 +286,10 @@ the entity reports over 1722.1.
 built-in single-file reference app at `/` (installed copies live under
 `share/statusbar-atdecc-control/widget-bridge-site/`).
 
-The raw backend needs CAP_NET_RAW/root, like the other raw-socket
-tools; on macOS the default backend is the system AVB framework.
+The deb's postinst grants the tool `cap_net_raw,cap_net_admin`, so the
+raw backend runs without root.
 
-Offline (PLAN §12.7) — no interface, no network, no capabilities:
+Offline — no interface, no network, no capabilities:
 
 ```
 statusbar-widget-bridge --offline <blob.aem>            any .aem image
@@ -262,7 +303,7 @@ Point --offline-store at a statusbar-galaxy-model-verify store to
 browse a captured device's model with no hardware (capture a real
 device into a store with `statusbar-galaxy-model-verify --foreign`).
 
-`--offline-galaxy` also serves the scene endpoints (PLAN §12.8),
+`--offline-galaxy` also serves the scene endpoints,
 speaking the same M7 scene format as statusbar-galaxy-scene:
 
 ```
@@ -279,3 +320,43 @@ the header whenever the endpoints exist (the hello frame advertises
 them), so the whole loop works without curl. Author a scene offline
 in the web UI, capture it, and recall it onto the live device later
 with `statusbar-galaxy-scene --recall`.
+
+## Bench tools (`controlplane`)
+
+Two benchmarks back the data model's design with numbers, and run as
+ctest regression gates. They are built in `build/statusbar/controlplane/`
+and are not installed by the deb. `cmake --build build --target
+run-all-benches` runs both.
+
+Each takes one optional argument, `--check`. Without it the tool prints
+its timings and exits 0. With it, the tool also enforces a bound and
+exits 1 when the bound is missed; the timing bounds apply only to an
+optimized build (`NDEBUG`), so a Debug build prints
+`CHECK SKIPPED (unoptimized build)` and passes as a smoke test.
+
+### statusbar-controlplane-fanout-bench
+
+    statusbar-controlplane-fanout-bench [--check]
+
+Change fan-out: 10,624 control points, 64 subscribers of 256 points
+each, 20,000 random changes. It times marking each change and draining
+one tick three ways: a comparator plus `std::set` per subscriber (the
+older design), a raw dense-handle bitset (the reference), and the real
+`controlplane::Instance` with `tick()`. `--check` fails when the
+Instance's drain takes more than 10 times the raw bitset's, or a mark
+costs more than 100 ns. ctest runs it as
+`statusbar/controlplane/fanout_bench_check`.
+
+### statusbar-controlplane-select-bench
+
+    statusbar-controlplane-select-bench [--check]
+
+Pattern selection over a synthetic address space of about 10,000 paths
+(`/input/N/...` and `/output/N/...` with EQ bands): `std::regex`
+construction and scan, a linear selector scan, a raw trie walk, SQLite
+(indexed prepared statement, GLOB scan, point lookup), and the real
+`controlplane::PathAdaptor`. It always fails when
+`resolve_pattern("/input/#/gain")` finds the wrong number of points;
+`--check` also fails when that call takes more than 10 µs. It needs
+SQLite3 and is only built where CMake finds it. ctest runs it as
+`statusbar/controlplane/select_bench_check`.

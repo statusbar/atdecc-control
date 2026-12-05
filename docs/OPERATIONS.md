@@ -204,31 +204,54 @@ canonical path.
 - **ASCII server hiccup**: the Q1's text server has been observed to
   go silent (accepts TCP, no replies) and recover on its own after
   ~8 minutes; retry before assuming the tunnel is down.
-- **Dependency versions**: the proxy needs statusbar-avb with the
-  raised control-surface caps and the deferred-send aem-control tool
-  (avb branch `ci/nanoavb-matrix-grid-size`: db4b823, 4c8674f,
-  8ce6dce, d7bb00e).
 
 ## Widget bridge on the Pi
 
-The M8 web control surface runs beside the proxy (the deb grants it
-raw-net caps; the reference site installs under
-`/usr/local/share/statusbar-atdecc-control/widget-bridge-site/`):
+The web control surface runs as a systemd service. The statusbar Pi 5
+image (`build-pi5-image.sh` in the umbrella) installs and enables
+`statusbar-widget-bridge.service`, which runs the bridge on eth0 on
+port 80 with the reference site, and advertises it over mDNS as
+`_http._tcp`. Open `http://<hostname>.local/`, or any of the card's
+IPv4 or IPv6 addresses, link-local included. Build the image with
+`--no-web-ui` to leave it out.
 
-```sh
-ssh <pi> 'setsid nohup /usr/local/bin/statusbar-widget-bridge eth0 \
-    --port 8091 --backend raw \
-    --manifest /usr/local/share/statusbar-atdecc-control/widget-bridge-site/manifest.toml \
-    >/tmp/widget-bridge.log 2>&1 < /dev/null & echo $! > /tmp/widget-bridge.pid'
+On a host that was not built from the image, install the same unit as
+`/etc/systemd/system/statusbar-widget-bridge.service`:
+
+```ini
+[Unit]
+Description=statusbar web control surface, an ATDECC controller on eth0 (port 80)
+Wants=sys-subsystem-net-devices-eth0.device
+After=network.target sys-subsystem-net-devices-eth0.device
+
+[Service]
+ExecStart=/usr/local/bin/statusbar-widget-bridge eth0 --port 80 --manifest /usr/local/share/statusbar-atdecc-control/widget-bridge-site/manifest.toml
+DynamicUser=yes
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
 ```
 
-Reach it from the mac with `ssh -N -L 8091:localhost:8091 <pi>`
-then open `http://localhost:8091/`. Stop by pidfile (never `pkill -f`
-over ssh — same trap as the proxy):
+then `sudo systemctl daemon-reload && sudo systemctl enable --now
+statusbar-widget-bridge`. The unit runs the bridge as an unprivileged
+dynamic user with only the raw-network capabilities and the one to bind
+port 80. Pick another `--port` (and drop `CAP_NET_BIND_SERVICE`) to stay
+off port 80.
 
 ```sh
-ssh <pi> 'kill $(cat /tmp/widget-bridge.pid)'
+ssh <pi> 'systemctl status statusbar-widget-bridge'
+ssh <pi> 'journalctl -u statusbar-widget-bridge -f'     # the log
+ssh <pi> 'sudo systemctl restart statusbar-widget-bridge'
 ```
+
+The bridge has no authentication: anyone who can reach its port can
+change device state. Keep it on an isolated control network. To reach
+it from elsewhere, tunnel in with `ssh -N -L 8080:localhost:80 <pi>`
+and open `http://localhost:8080/`.
 
 Live-verified 2026-08-30/31: discovers the Q1 (4 controls), the proxy
 (1033 widgets — names, folded ranges/units, and symbols all correct,
@@ -256,8 +279,8 @@ Milan-mandated IDENTIFY plus Meyer's Logger / Erase Identity /
 Hardware Info — leave Erase Identity alone), identify wink buttons on
 all three entities, the light/dark theme toggle, stacked
 name/path/control widget rows, and offline scene capture/recall
-(PLAN §12.8; buttons appear only when the hello frame advertises the
-endpoints).
+([history/PLAN.md](history/PLAN.md) §12.8; buttons appear only when the
+hello frame advertises the endpoints).
 
 **Identify quirks (2026-09-02):** the JOYNED MU16 pads its 1 x UINT8
 IDENTIFY GET/SET_CONTROL responses to 13 bytes; the bridge now accepts
@@ -270,8 +293,8 @@ confirm with `statusbar-aem-control … --descriptor-index=0`.
 
 **Proxy/device state divergence:** if a widget's state and the
 device disagree (the 2026-09-01 mute incident — an unmute suppressed
-against a stale mirror, fixed by the optimistic local echo, PLAN
-§7.3), the direct repair path is the mirror tool against the device
+against a stale mirror, fixed by the optimistic local echo,
+[history/PLAN.md](history/PLAN.md) §7.3), the direct repair path is the mirror tool against the device
 itself:
 
 ```sh
@@ -292,5 +315,5 @@ id.
 **Startup ordering:** after a proxy restart it spends a couple of
 minutes consuming the GALAXY's full-state dump. The bridge tolerates
 this (grids and control values re-read once its unsolicited
-registration confirms — PLAN §12.6), but expect served values to
+registration confirms — [history/PLAN.md](history/PLAN.md) §12.6), but expect served values to
 settle only after the dump completes.
