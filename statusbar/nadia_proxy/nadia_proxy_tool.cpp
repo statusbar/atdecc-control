@@ -1,7 +1,7 @@
 // Copyright 2026 Jeff Koftinoff <jeff.koftinoff@statusbar.com>
 // SPDX-License-Identifier: MIT
 
-// The Nadia CP companion proxy entity (docs/PLAN.md §13).
+// The Nadia CP companion proxy entity (docs/history/PLAN.md §13).
 //
 //   statusbar-nadia-cp-proxy <nadia-host> <nadia-entity-id> <interface>
 //       [--port n] (--shape inputs=N,buses=N,... | --discover [--max n])

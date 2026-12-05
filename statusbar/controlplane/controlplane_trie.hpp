@@ -13,7 +13,7 @@
 #include <string_view>
 #include <vector>
 
-// Segment-level trie over interned symbols (docs/PLAN.md §4.7). One node
+// Segment-level trie over interned symbols (docs/history/PLAN.md §4.7). One node
 // hop per path segment; numeric segments are tagged integers, not digit
 // chains, so /input/137/gain is three comparisons, not fifteen.
 //

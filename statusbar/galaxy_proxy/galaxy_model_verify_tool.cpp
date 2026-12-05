@@ -1,7 +1,7 @@
 // Copyright 2026 Jeff Koftinoff <jeff.koftinoff@statusbar.com>
 // SPDX-License-Identifier: MIT
 
-// Live model-store round trip (docs/PLAN.md §6): crawl a running proxy's
+// Live model-store round trip (docs/history/PLAN.md §6): crawl a running proxy's
 // full descriptor tree over AECP — ENTITY -> CONFIGURATION -> every
 // (type, index) in the configuration's descriptor_counts — persist the
 // raw wire bytes into an AEM model store, and verify the loop closes:

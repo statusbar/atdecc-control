@@ -1,7 +1,7 @@
 // Copyright 2026 Jeff Koftinoff <jeff.koftinoff@statusbar.com>
 // SPDX-License-Identifier: MIT
 
-// Offline scene capture/recall (docs/PLAN.md §12.8) against the real
+// Offline scene capture/recall (docs/history/PLAN.md §12.8) against the real
 // generated GX-816 model: GET /scene/capture must serialize the whole
 // writable surface in M7 scene format, and POST /scene/recall must apply
 // a scene through the model's own SET paths — proven by a re-capture

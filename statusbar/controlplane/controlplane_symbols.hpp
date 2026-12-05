@@ -8,7 +8,7 @@
 #include <unordered_map>
 #include <vector>
 
-// Interned address-path segments (docs/PLAN.md §4.7). Address resolution
+// Interned address-path segments (docs/history/PLAN.md §4.7). Address resolution
 // works on interned symbol ids, never on characters, so a trie node compares
 // one integer per segment. Numeric segments are not interned at all — they
 // travel as tagged integers (see controlplane_trie.hpp).

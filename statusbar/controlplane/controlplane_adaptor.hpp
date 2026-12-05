@@ -12,7 +12,7 @@
 #include <string_view>
 #include <vector>
 
-// Address adaptors (docs/PLAN.md §4.8). Addresses are projections, not
+// Address adaptors (docs/history/PLAN.md §4.8). Addresses are projections, not
 // identity: the AEM tuple and the device path (GALAXY ASCII, Nadia) are
 // independent indexes into one handle space. Every adaptor offers the same
 // three operations; PathAdaptor is the slash-separated-path implementation

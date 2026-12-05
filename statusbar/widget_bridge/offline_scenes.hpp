@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-// Offline scenes (docs/PLAN.md §12.8): the M7 scene machinery wired to
+// Offline scenes (docs/history/PLAN.md §12.8): the M7 scene machinery wired to
 // the offline bridge's in-process model. Two HTTP endpoints on the
 // bridge's own server:
 //

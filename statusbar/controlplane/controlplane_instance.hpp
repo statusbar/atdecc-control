@@ -9,7 +9,7 @@
 #include <memory>
 #include <vector>
 
-// The dynamic, per-device half of the control plane (docs/PLAN.md §4.2,
+// The dynamic, per-device half of the control plane (docs/history/PLAN.md §4.2,
 // §4.5, §4.6). Threading contract: exactly one owner thread calls the write
 // API, subscribe/unsubscribe, hold/resume and tick(); any thread may call
 // the read API, which uses a per-handle seqlock (version even = stable, odd
@@ -29,7 +29,7 @@ enum class Role : std::uint8_t
     controller,
 };
 
-/// Per-subscriber fan-out timing (docs/PLAN.md §4.5). Deliberately renamed
+/// Per-subscriber fan-out timing (docs/history/PLAN.md §4.5). Deliberately renamed
 /// from the original ControlPlane fields, which meant the opposite of what
 /// they said. Defaults are the GALAXY values.
 struct Subscription
@@ -92,7 +92,7 @@ class Instance
     SubscriptionId subscribe(Subscription sub, std::uint64_t now_ns);
     void unsubscribe(SubscriptionId id);
 
-    /// Batched updates suppress tick() for their duration (docs/PLAN.md
+    /// Batched updates suppress tick() for their duration (docs/history/PLAN.md
     /// §4.6); nested holds are counted.
     void hold() noexcept { ++hold_count_; }
     void resume() noexcept { --hold_count_; }

@@ -1,7 +1,7 @@
 // Copyright 2026 Jeff Koftinoff <jeff.koftinoff@statusbar.com>
 // SPDX-License-Identifier: MIT
 
-// The M8 widget bridge server (docs/PLAN.md §12).
+// The M8 widget bridge server (docs/history/PLAN.md §12).
 //
 //   statusbar-widget-bridge <interface> [--port n] [--manifest path]
 //       [--backend raw|avb] [--controller-id 0x...]
@@ -9,7 +9,7 @@
 //   interface      network interface for the ATDECC control plane
 //   --port         HTTP/WS listen port (default 8080, every IPv6 and IPv4
 //                  address)
-//   --manifest     static site manifest (docs/PLAN §12.5); without it only
+//   --manifest     static site manifest (docs/history/PLAN.md §12.5); without it only
 //                  /ws is served
 //   --backend      controller backend (default: platform default — the
 //                  macOS AVB framework there, raw L2 socket elsewhere)
@@ -299,7 +299,7 @@ auto bridge_config(std::uint16_t port, http::StaticManifest const* site, WidgetL
     return config;
 }
 
-/// Scene capture/recall against the offline state (docs/PLAN §12.8), where
+/// Scene capture/recall against the offline state (docs/history/PLAN.md §12.8), where
 /// the offline model is a GALAXY one. False when the routes do not register.
 auto register_scenes(OfflineState& state, WidgetBridge& bridge, std::optional<OfflineGalaxyScenes>& scenes) -> bool
 {

@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <vector>
 
-// Dense bitset over the ControlPointId handle space (docs/PLAN.md §4.3).
+// Dense bitset over the ControlPointId handle space (docs/history/PLAN.md §4.3).
 // One type serves subscription interest, write permission, and scene
 // contents; Unique/None/All are degenerate cases and composition is bitwise.
 // Invariant: bits past size() in the last word are always zero, so word-wise
@@ -153,7 +153,7 @@ class Bitset
     std::size_t bit_count_ = 0;
 };
 
-// Selectors are bitsets (docs/PLAN.md §4.3): pattern compilation (M2)
+// Selectors are bitsets (docs/history/PLAN.md §4.3): pattern compilation (M2)
 // produces one, and subscription interest, write permission and scene masks
 // consume it.
 using Selector = Bitset;

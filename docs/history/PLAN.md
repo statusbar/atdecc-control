@@ -1,3 +1,10 @@
+> History: the design and implementation plan of August and September
+> 2026 (milestones M0–M8, then §12 the widget bridge and §13 the nadia
+> proxy). Every milestone is built. Kept for the record, and because the
+> source comments cite its section numbers ("PLAN §4.4"); its proposed
+> layout and its message lists are out of date. The current reference is
+> [DESIGN.md](../DESIGN.md).
+
 # atdecc-control — Design and Implementation Plan
 
 A control-point data model and an ATDECC control proxy for Meyer Sound Galileo

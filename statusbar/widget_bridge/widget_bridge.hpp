@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-// WidgetBridge (docs/PLAN.md §12): the M8 HTTP+WebSocket control
+// WidgetBridge (docs/history/PLAN.md §12): the M8 HTTP+WebSocket control
 // surface. One ControllerSimple discovers 1722.1 entities and crawls
 // their descriptors; one HttpServer serves the web app and the
 // "statusbar.widgets.v1" WS subprotocol; this class is the registry and
@@ -52,7 +52,7 @@ struct WidgetBridgeConfig
     http::StaticManifest const* site = nullptr;  ///< borrowed; may be null
     std::string ws_path = "/ws";
 
-    /// Optional per-option label source (docs/PLAN §12.2); borrowed. A
+    /// Optional per-option label source (docs/history/PLAN.md §12.2); borrowed. A
     /// control it enumerates is upgraded to a labeled select.
     WidgetLabelProvider* labels = nullptr;
 };
@@ -148,7 +148,7 @@ struct EntityWidgets
     std::string name;
 
     // Extra ENTITY-descriptor detail for the client's entity header
-    // (docs/PLAN §12.5); all optional — empty/zero fields are omitted.
+    // (docs/history/PLAN.md §12.5); all optional — empty/zero fields are omitted.
     std::string vendor;                ///< vendor_name_string, resolved via LOCALE/STRINGS
     std::string model;                 ///< model_name_string, resolved
     std::string firmware;              ///< firmware_version (AtdeccString)
@@ -162,7 +162,7 @@ struct EntityWidgets
     std::vector<WidgetSpec> widgets;        ///< controls sorted first, then selectors
     std::vector<InterfaceInfo> interfaces;  ///< AVB_INTERFACEs, by descriptor index
 
-    /// The live-value sweep (docs/PLAN §12.2): crawled CONTROL descriptors
+    /// The live-value sweep (docs/history/PLAN.md §12.2): crawled CONTROL descriptors
     /// carry authored currents, not runtime state, so after unsolicited
     /// registration confirms the bridge GET_CONTROLs every decodable
     /// control. Strictly one in flight per entity — the AEM window is
@@ -202,7 +202,7 @@ class WidgetBridge : public http::WsEndpoint
     /// state changes (an offline scene recall).
     void refresh_entity_values(std::int64_t now_ns);
 
-    /// Advertise the offline scene endpoints (docs/PLAN §12.8) in the
+    /// Advertise the offline scene endpoints (docs/history/PLAN.md §12.8) in the
     /// hello frame ("scenes": true) so the site shows its scene
     /// capture/recall buttons only where GET/POST /scene/* exist.
     void set_scene_endpoints() { scene_endpoints_ = true; }

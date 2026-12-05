@@ -25,9 +25,9 @@ statusbar_add_module(
   controlplane_tick_test.cpp
   controlplane_trie_test.cpp)
 
-# Design-justification benchmarks (docs/PLAN.md §4.4, §4.7): the measured
-# fan-out and address-selection numbers are regression tests — they should not
-# silently rot.
+# Design-justification benchmarks (docs/history/PLAN.md §4.4, §4.7): the
+# measured fan-out and address-selection numbers are regression tests — they
+# should not silently rot.
 add_executable(controlplane_fanout_bench_tool
                ${CMAKE_CURRENT_LIST_DIR}/controlplane_fanout_bench_tool.cpp)
 target_link_libraries(controlplane_fanout_bench_tool PRIVATE statusbar)

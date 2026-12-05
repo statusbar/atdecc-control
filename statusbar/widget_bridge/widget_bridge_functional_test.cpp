@@ -1,7 +1,7 @@
 // Copyright 2026 Jeff Koftinoff <jeff.koftinoff@statusbar.com>
 // SPDX-License-Identifier: MIT
 
-// The M8 loopback acceptance test (docs/PLAN.md §12): the bridge runs on
+// The M8 loopback acceptance test (docs/history/PLAN.md §12): the bridge runs on
 // a FAKE ControllerService serving a synthetic 3-control entity, and a
 // real WebSocket client on the loopback HTTP server sees the whole
 // story — widget specs out, a SET round-tripped through the (fake) AEM

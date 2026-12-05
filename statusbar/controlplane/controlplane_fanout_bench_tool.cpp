@@ -4,7 +4,7 @@
 // Change fan-out benchmark: ControlPlane-style (virtual comparator + std::set)
 // vs dense-handle bitset style, and — since M1 — the real controlplane
 // Instance/tick() implementation, so the design-justifying numbers
-// (docs/PLAN.md §4.4) cannot silently rot.
+// (docs/history/PLAN.md §4.4) cannot silently rot.
 //
 // With --check the tool exits non-zero if the real implementation's fan-out
 // drain is more than 10x the raw-bitset reference measured in the same

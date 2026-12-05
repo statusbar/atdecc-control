@@ -3,7 +3,7 @@
 
 // Pattern-selection benchmark over a synthetic control-point address space,
 // comparing regex / linear scan / raw trie / SQLite — and, since M2, the real
-// PathAdaptor implementation (docs/PLAN.md §4.7).
+// PathAdaptor implementation (docs/history/PLAN.md §4.7).
 //
 // With --check the tool exits non-zero unless the real PathAdaptor selects
 // the 256-of-10k pattern in under 10 us — the M2 acceptance criterion.

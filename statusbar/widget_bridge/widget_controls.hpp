@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-// CONTROL descriptor -> widget projection (docs/PLAN.md §12.2): pure
+// CONTROL descriptor -> widget projection (docs/history/PLAN.md §12.2): pure
 // functions from an AEM DescriptorControl to the widget spec the WS
 // subprotocol serves, plus the value codecs for GET/SET_CONTROL bodies.
 //

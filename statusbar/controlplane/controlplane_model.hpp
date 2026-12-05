@@ -8,7 +8,7 @@
 #include <memory>
 #include <vector>
 
-// The static, shared, immutable half of the control plane (docs/PLAN.md
+// The static, shared, immutable half of the control plane (docs/history/PLAN.md
 // §4.2): one Model per entity_model_id, backing any number of Instances.
 // Storage is structure-of-arrays indexed by ControlPointId; handles are
 // assigned by insertion order into the builder, which must be a

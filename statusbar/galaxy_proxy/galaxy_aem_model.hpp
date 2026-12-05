@@ -10,7 +10,7 @@
 #include <string_view>
 #include <vector>
 
-// The galaxy_proxy companion entity's AEM model (docs/PLAN.md §5, §7):
+// The galaxy_proxy companion entity's AEM model (docs/history/PLAN.md §5, §7):
 // ENTITY + one CONFIGURATION + AUDIO_UNIT + CONTROL / CONTROL_BLOCK /
 // MATRIX / MATRIX_SIGNAL / SIGNAL_SELECTOR, generated from the GALAXY 816
 // namespace and emitted as raw wire descriptors plus the `.aem` blob. No

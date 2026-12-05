@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-// Minimal JSON for the widget-bridge WS subprotocol (docs/PLAN.md §12).
+// Minimal JSON for the widget-bridge WS subprotocol (docs/history/PLAN.md §12).
 //
 // The bridge speaks flat JSON objects over WebSocket text frames: every
 // server push is one object per frame, every client request is one

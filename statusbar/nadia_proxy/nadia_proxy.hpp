@@ -16,7 +16,7 @@
 #include <string_view>
 #include <vector>
 
-// The Nadia CP companion ATDECC entity (docs/PLAN.md §13): advertises its
+// The Nadia CP companion ATDECC entity (docs/history/PLAN.md §13): advertises its
 // own entity_id (derived from the Nadia's, association_id linking the
 // two), serves the shape-generated model as its AEM, and mirrors — never
 // forwards — between AECP northbound and the Core text-command protocol

@@ -8,7 +8,7 @@
 #include <optional>
 #include <vector>
 
-// The AEM projection of the handle space (docs/PLAN.md §2, §4.8):
+// The AEM projection of the handle space (docs/history/PLAN.md §2, §4.8):
 // (configuration, descriptor_type, descriptor_index, value_index) tuples
 // bound to ControlPointIds. Addresses are projections, not identity — this
 // is one more index into the same handle space the device path adaptor

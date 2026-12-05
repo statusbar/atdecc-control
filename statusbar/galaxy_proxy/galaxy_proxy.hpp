@@ -14,7 +14,7 @@
 #include <string_view>
 #include <vector>
 
-// The GALAXY companion ATDECC entity (docs/PLAN.md §7): advertises its own
+// The GALAXY companion ATDECC entity (docs/history/PLAN.md §7): advertises its own
 // entity_id (derived deterministically from the GALAXY's, association_id
 // linking the two), serves the M5-generated model as its AEM, and mirrors —
 // never forwards — between AECP northbound and the GALAXY ASCII protocol

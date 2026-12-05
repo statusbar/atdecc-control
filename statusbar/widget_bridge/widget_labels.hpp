@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-// Widget label provider (docs/PLAN.md §12.2): the seam through which
+// Widget label provider (docs/history/PLAN.md §12.2): the seam through which
 // per-option display labels reach the widget layer. AEM has no
 // per-option label mechanism — linear controls carry only ranges, and
 // SELECTOR options are bare values — so labels must come from outside

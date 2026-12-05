@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-// Scenes (docs/PLAN.md §4.3, §6.4): a scene is a mask plus values, since
+// Scenes (docs/history/PLAN.md §4.3, §6.4): a scene is a mask plus values, since
 // scenes are partial. Scene recall is a masked write; scene-versus-live
 // diff is AND plus a value compare. The three value layers are the model's
 // defaults (static), the scene (persistent, authored offline — this is the

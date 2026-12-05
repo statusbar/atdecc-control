@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-// GALAXY label provider (docs/PLAN.md §12.2): recognizes the galaxy
+// GALAXY label provider (docs/history/PLAN.md §12.2): recognizes the galaxy
 // proxy's entity_model_ids and answers option labels from the folded
 // schema enum tables (the device's own "value:NAME" describe labels).
 //

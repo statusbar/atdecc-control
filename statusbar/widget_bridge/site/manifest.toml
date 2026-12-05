@@ -1,4 +1,4 @@
-# The widget bridge reference site (docs/PLAN.md §12.5).
+# The widget bridge reference site (docs/history/PLAN.md §12.5).
 # Serve with: statusbar-widget-bridge <iface> --manifest site/manifest.toml
 
 [[route]]

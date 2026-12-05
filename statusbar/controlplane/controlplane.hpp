@@ -14,7 +14,7 @@
 #include <bit>
 #include <cstdint>
 
-// Umbrella header for the controlplane core (docs/PLAN.md §4). This module
+// Umbrella header for the controlplane core (docs/history/PLAN.md §4). This module
 // must never depend on statusbar-avb — the AEM binding lives in
 // the AEM binding adaptor, which itself has no AVB dependency — so the core stays usable in a non-AVB device.
 

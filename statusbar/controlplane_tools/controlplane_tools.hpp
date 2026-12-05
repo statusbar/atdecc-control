@@ -5,7 +5,7 @@
 #include "statusbar/controlplane/controlplane.hpp"
 
 // Shared support for the controlplane command-line tools: model dump, scene
-// diff, symbol table dump (docs/PLAN.md §1). The tool executables themselves
+// diff, symbol table dump (docs/history/PLAN.md §1). The tool executables themselves
 // are added in this directory's CMakeLists as they appear.
 
 namespace statusbar::controlplane_tools {}  // namespace statusbar::controlplane_tools

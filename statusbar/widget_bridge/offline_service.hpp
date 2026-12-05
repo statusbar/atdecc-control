@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-// Offline mode (docs/PLAN.md §12.7): a ControllerService with no network
+// Offline mode (docs/history/PLAN.md §12.7): a ControllerService with no network
 // at all. The "discovered entity" is an in-process AEM model served from
 // a `.aem` blob — the same DescriptorStorageHandler + AemEntityModel the
 // proxy serves with — so the ENTIRE widget bridge pipeline (crawl,
@@ -39,7 +39,7 @@ class OfflineControllerService final : public atdecc_tools::ControllerService
     [[nodiscard]] auto valid() const noexcept -> bool { return handler_ != nullptr; }
 
     /// The in-process model — the offline scene endpoints read and write
-    /// state through these (docs/PLAN §12.8).
+    /// state through these (docs/history/PLAN.md §12.8).
     [[nodiscard]] auto handler() noexcept -> nanoavb::DescriptorStorageHandler& { return *handler_; }
     [[nodiscard]] auto model() noexcept -> nanoavb::AemEntityModel& { return *model_; }
     [[nodiscard]] auto entity_id() const noexcept -> ieee::Eui64 { return entity_.adpdu.entity_id; }

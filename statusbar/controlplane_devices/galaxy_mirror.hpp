@@ -16,7 +16,7 @@
 // carries scalars only. Reconciliation against the generated schema falls
 // out for free: paths the device reports that the schema lacks are
 // collected as unknown, and schema points the device never reported stay
-// out of the reported set (docs/PLAN.md §6.4's matched/missing/unmatched
+// out of the reported set (docs/history/PLAN.md §6.4's matched/missing/unmatched
 // shape, applied to the namespace itself).
 
 namespace statusbar::controlplane_devices {

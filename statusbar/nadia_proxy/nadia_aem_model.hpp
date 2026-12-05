@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <vector>
 
-// The nadia_proxy companion entity's AEM model (docs/PLAN.md §13): ENTITY +
+// The nadia_proxy companion entity's AEM model (docs/history/PLAN.md §13): ENTITY +
 // one CONFIGURATION + AUDIO_UNIT + CONTROL / CONTROL_BLOCK + LOCALE /
 // STRINGS, generated from a NadiaNamespace — so from the loaded mixer
 // design's shape — and emitted as raw wire descriptors plus the `.aem`
