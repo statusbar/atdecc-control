@@ -1,49 +1,59 @@
 # atdecc-control
 
-A control-point data model (`controlplane`) and companion IEEE 1722.1
-(ATDECC) entities that put Meyer Sound DSP control surfaces on the AVB
-control plane: the GALAXY proxy advertises a Galileo GALAXY's control
-points as AEM descriptors and translates AECP commands into the device's
-ASCII control protocol; the Nadia CP proxy does the same for a Meyer LCS Core
-mixer design; the widget bridge serves every entity on the segment as a
-browser control surface over WebSocket.
+An IEEE 1722.1 controller and companion entities built on the statusbar
+libraries.
 
-Docs:
+- `statusbar-widget-bridge` finds every entity on the network and shows
+  its controls, selectors, matrices, gPTP state and stream connections in
+  a browser, over IPv4 and IPv6. It can connect and disconnect streams.
+  The statusbar Pi 5 image installs it as `statusbar-widget-bridge.service`
+  and serves the UI on port 80.
+- Device proxies present a non-AVB DSP device's control points as 1722.1
+  descriptors. The `controlplane` data model under them has no AVB
+  dependency.
 
-- [docs/PLAN.md](docs/PLAN.md) — the design (M0–M8, all landed and
-  live-verified against a production GALAXY 816)
+Build core, crypto, audio and avb first (each with its own
+`local-build.sh`), then run `./local-build.sh`. In an umbrella
+checkout, `../container-build.sh atdecc-control` makes the .deb.
+
+There is no authentication, so run it on an isolated control network (see
+[Security](#security)).
+
+Read next:
+
+- [docs/TOOLS.md](docs/TOOLS.md): the tools and their options;
+- [docs/OPERATIONS.md](docs/OPERATIONS.md): deploying and running them;
+- [docs/DESIGN.md](docs/DESIGN.md): the modules and the web UI's messages.
+
+## Docs
+
+The full list is in [docs/README.md](docs/README.md):
+
+- [docs/DESIGN.md](docs/DESIGN.md) — how the modules fit together, and the
+  WebSocket messages of the web UI
+- [docs/TOOLS.md](docs/TOOLS.md) — command-line tool reference
+- [docs/OPERATIONS.md](docs/OPERATIONS.md) — building the deb, deploying
+  to a Raspberry Pi on the AVB segment, restart discipline, live
+  verification
 - [docs/DATA.md](docs/DATA.md) — provenance of the folded schema data
   (captures, fold layers, LIVE_DRIFT, per-model meter banks, gates)
-- [docs/OPERATIONS.md](docs/OPERATIONS.md) — building the deb,
-  deploying to a Raspberry Pi on the AVB segment, restart discipline,
-  live verification
-- [docs/TOOLS.md](docs/TOOLS.md) — command-line tool reference
-- [docs/RELEASE_2_4_0.md](docs/RELEASE_2_4_0.md) — the 2.4.0 release
-  summary across the statusbar repositories (this package carries only
-  the version bump; the time-handling migration is in core and avb)
-- [docs/RELEASE_2_5_0.md](docs/RELEASE_2_5_0.md) — the 2.5.0 release
-  summary across the statusbar repositories (this package carries only
-  the version bump; the IEEE 1722 security work and the IEEE 1722.1-2021
-  conformance fixes are in crypto and avb)
-- [docs/RELEASE_3_0_0.md](docs/RELEASE_3_0_0.md) — the 3.0.0 release
-  summary across the statusbar repositories (this package carries the
-  split of its tests into unit and functional tests and the version
-  bump; the typed clocks, clock quality and the MSRP work are in core
-  and avb)
-- [docs/RELEASE_3_1_0.md](docs/RELEASE_3_1_0.md) — the 3.1.0 release
-  summary across the statusbar repositories (this package carries only
-  the version bump; the Milan v1.3 work is in avb)
+
+Release notes are in the statusbar umbrella repository, under
+`docs/releases/` (`../docs/releases/` in an umbrella checkout).
 
 ## Layout
 
 | module | role |
 | --- | --- |
 | `statusbar/controlplane` | core data model incl. the AEM binding adaptor — no AVB dependency, ever |
-| `statusbar/controlplane_devices` | GALAXY ASCII and Nadia text-protocol adaptors, folded device schemas, device mirrors |
-| `statusbar/galaxy_proxy` | the GALAXY proxy entity + tool |
-| `statusbar/nadia_proxy` | the Nadia CP proxy entity + tool |
-| `statusbar/widget_bridge` | the web control surface (HTTP + WebSocket bridge to every entity) |
-| `statusbar/controlplane_tools` | model dump, scene diff, symbol table dump |
+| `statusbar/controlplane_devices` | the two device text protocols (galaxy ASCII, nadia), folded device schemas, device mirrors |
+| `statusbar/galaxy_proxy` | the galaxy proxy entity, its generated AEM model, its tools |
+| `statusbar/nadia_proxy` | the nadia proxy entity and its AEM model, generated from the loaded design |
+| `statusbar/widget_bridge` | the web control surface (HTTP + WebSocket bridge to every entity) and its reference web app |
+| `statusbar/controlplane_tools` | mirror and scene tools for the two device protocols |
+| `python/galaxy`, `captures/` | the scripts and device captures the galaxy schema data is folded from (see DATA.md) |
+
+More in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Building
 
@@ -63,12 +73,30 @@ explicit `-Dstatusbar-<dep>_DIR=...`. Dropped into the umbrella checkout as
 `atdecc-control/`, it is also discovered and built by the umbrella's
 aggregate build and container package builds.
 
+`local-build.sh` runs the unit tests (`ctest -LE functional`), then the
+functional tests, which open real sockets (`ctest -L functional`). Both
+count. `STATUSBAR_SKIP_FUNCTIONAL_TESTS=1` leaves the second run out on a
+host that cannot run them.
+
 ## Security
 
 The proxies and the widget bridge carry no authentication: anyone who can
 reach the bridge's HTTP/WebSocket port, or send AECP on the segment, can
-change device state. Run them on an isolated control network and reach the
-bridge through an ssh tunnel, as OPERATIONS.md describes.
+change device state. Run them on an isolated control network. The Pi 5
+image serves the bridge on port 80 on every address; build the image with
+`--no-web-ui` to leave it out, and reach a bridge from outside the control
+network through an ssh tunnel, as OPERATIONS.md describes.
+
+## Supported devices
+
+- `statusbar-galaxy-proxy` mirrors a DSP processor that speaks a line-based
+  ASCII control protocol on TCP port 25003 (three models, `--model`).
+- `statusbar-nadia-cp-proxy` mirrors a mixer engine's text-command
+  protocol on TCP port 28034; its model follows the loaded design's
+  channel counts.
+
+Both serve a 1722.1 entity of their own beside the device; see
+[docs/DESIGN.md](docs/DESIGN.md#companion-entities-galaxy_proxy-nadia_proxy).
 
 ## Trademarks and affiliation
 
