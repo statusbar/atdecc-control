@@ -108,6 +108,16 @@
   .groupprimary { display: flex; flex-wrap: wrap; gap: 0.15rem 1.25rem; flex: 1; }
   .groupprimary .widget { background: transparent; padding: 0.1rem 0; min-width: 230px; flex: 1 1 230px; }
   .groupbody { border-top: 1px dashed var(--line); }
+  /* A group of a few controls (a tone's frequency, gain and mute) is one row: the title, then a column
+     for each control by its place in the group. Every such group of a section has the same columns, so
+     a control stands in the same place in each of them; the triangle shows and hides the controls that
+     are not the group's primaries, each in its own column. */
+  .grouprow { display: grid; align-items: center; gap: 0.15rem 1.25rem; padding: 0.15rem 1rem; }
+  .grouprow .widget { background: transparent; padding: 0.1rem 0; min-width: 0; }
+  @media (max-width: 720px) {
+    .grouprow { grid-template-columns: 1fr !important; }
+    .grouprow > * { grid-column: auto !important; grid-row: auto !important; }
+  }
   #log { color: var(--bad); font-size: 0.8rem; white-space: pre-line; margin-top: 1rem; }
   #headright { margin-left: auto; display: flex; gap: 0.75rem; align-items: center; }
   #scenebar { display: flex; gap: 0.5rem; }
@@ -540,7 +550,17 @@ function fmtValue(v, step) {
 // (from the entity's CONTROL_BLOCKs, carried as each widget's `group`).
 // Primary channel controls (GAIN / MUTE control types) stay visible in
 // the group header; the rest disclose.
-const SECTION_ORDER = ["Inputs", "Matrix", "Outputs", "Meters", "Misc", "Other"];
+// The sections every entity may have, in the order shown. A section named for
+// a family of blocks (classify) that is none of these comes after Outputs, in
+// the order the entity has them.
+const SECTIONS_FIRST = ["Inputs", "Matrix", "Outputs"];
+const SECTIONS_LAST = ["Meters", "Misc", "Other"];
+function sectionOrder(present) {
+  const known = [...SECTIONS_FIRST, ...SECTIONS_LAST];
+  return [...SECTIONS_FIRST, ...present.filter((s) => !known.includes(s)), ...SECTIONS_LAST];
+}
+// A group of this many controls or fewer is laid out as one row (buildGroupRow).
+const GROUP_ROW_MAX = 4;
 const CT_GAIN = "0x90e0f00000000004", CT_MUTE = "0x90e0f00000000002";
 const openKeys = new Set();  // survives re-renders
 
@@ -553,11 +573,14 @@ function classify(w) {
   const mode = /^(Input \d+)\b/.exec(stable || "");
   if (w.d === "sel" && mode) return ["Inputs", mode[1]];
   if (w.group) {
-    // Channel strips match exactly ("Input 3", "Output 12"); other
-    // blocks (link groups, ...) go to Other under their own name.
-    if (/^Input \d+$/.test(w.group)) return ["Inputs", w.group];
-    if (/^Output \d+$/.test(w.group)) return ["Outputs", w.group];
-    return ["Other", w.group];
+    // A family of numbered blocks under one word is a section of its
+    // own, named for the word: "Input 3" in Inputs, "Output 12" in
+    // Outputs, "Tone 5" in Tones. A CONTROL_BLOCK cannot hold blocks
+    // (IEEE 1722.1-2021 7.2.34), so the heading over a family is made
+    // here from the names. Other blocks ("Input Link Group 2", ...) go
+    // to Other under their own name.
+    const family = /^(\S+) \d+$/.exec(w.group);
+    return [family ? family[1] + "s" : "Other", w.group];
   }
   return ["Misc", null];
 }
@@ -633,7 +656,7 @@ function render() {
       groups.get(gk).push(w);
     }
 
-    for (const sec of SECTION_ORDER) {
+    for (const sec of sectionOrder([...sections.keys()])) {
       const groups = sections.get(sec);
       if (!groups) continue;
       const det = document.createElement("details");
@@ -663,14 +686,18 @@ function render() {
 
       const names = [...groups.keys()].filter((g) => g !== "")
         .sort((a, b) => natKey(a) < natKey(b) ? -1 : 1);
+      // The columns the section's row groups share: as many as the largest of them has controls.
+      const rowColumns = Math.max(0, ...names.map((g) => groups.get(g).length).filter((n) => n <= GROUP_ROW_MAX));
       for (const gname of names) {
         const ws = groups.get(gname);
+        if (ws.length <= GROUP_ROW_MAX) {
+          body.appendChild(buildGroupRow(id, sec, gname, ws, rowColumns));
+          continue;
+        }
         // Primaries: the strip's main gain and mute — the first of each
         // control type in authored order (an "Atmospheric Gain" later in
         // the strip is not the fader).
-        const firstGain = ws.find((w) => w.ct === CT_GAIN);
-        const firstMute = ws.find((w) => w.ct === CT_MUTE);
-        const primaries = [firstGain, firstMute].filter(Boolean);
+        const primaries = groupPrimaries(ws);
         const rest = ws.filter((w) => !primaries.includes(w));
         const gkey = `${id}|${sec}|${gname}`;
         const grp = document.createElement("div");
@@ -712,6 +739,54 @@ function render() {
     }
     main.appendChild(card);
   }
+}
+
+// The primaries of a group: its main gain and mute, the first of each
+// control type in authored order. They stay in sight when the group is closed.
+function groupPrimaries(ws) {
+  return [ws.find((w) => w.ct === CT_GAIN), ws.find((w) => w.ct === CT_MUTE)].filter(Boolean);
+}
+
+// A group of a few controls as one row: its triangle and title, then each
+// control in the column of its place in the group, so the same control is in
+// the same column in every group of the section. Closed, the row shows the
+// primaries alone, in their columns; the triangle shows the rest in theirs.
+function buildGroupRow(id, sec, gname, ws, columns) {
+  const gkey = `${id}|${sec}|${gname}`;
+  const primaries = groupPrimaries(ws);
+  const grp = document.createElement("div");
+  grp.className = "group grouprow";
+  grp.style.gridTemplateColumns = `9.5rem repeat(${columns}, minmax(0, 1fr))`;
+
+  const left = document.createElement("div");
+  left.className = "groupleft";
+  const chev = document.createElement("button");
+  chev.className = "chev";
+  const title = document.createElement("span");
+  title.className = "grouptitle";
+  title.textContent = gname;
+  left.append(chev, title);
+  grp.appendChild(left);
+
+  const disclosed = [];
+  ws.forEach((w, place) => {
+    const el = buildWidget(id, w);
+    el.style.gridColumn = String(place + 2);
+    el.style.gridRow = "1";
+    if (!primaries.includes(w)) disclosed.push(el);
+    grp.appendChild(el);
+  });
+  const show = (open) => {
+    chev.textContent = open ? "\u25BE" : "\u25B8";
+    for (const el of disclosed) el.hidden = !open;
+  };
+  show(openKeys.has(gkey));
+  left.onclick = () => {
+    const opening = !openKeys.has(gkey);
+    if (opening) openKeys.add(gkey); else openKeys.delete(gkey);
+    show(opening);
+  };
+  return grp;
 }
 
 // A jumbo entity (the nadia-CP proxy serves 55k+ controls) renders its
