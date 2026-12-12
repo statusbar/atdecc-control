@@ -608,7 +608,12 @@ void WidgetBridge::reconcile_entities(std::int64_t now_ns)
             pending_.insert(info.entity_id);
         }
     }
+    forget_departed(live);
+    build_pending(now_ns);
+}
 
+void WidgetBridge::forget_departed(std::set<Eui64> const& live)
+{
     // Departures: announce and drop (pending ones just drop).
     for (auto it = entities_.begin(); it != entities_.end();) {
         if (!live.contains(it->first)) {
@@ -620,7 +625,10 @@ void WidgetBridge::reconcile_entities(std::int64_t now_ns)
     }
     std::erase_if(pending_, [&](Eui64 const& id) { return !live.contains(id); });
     std::erase_if(strings_deadline_, [&](auto const& entry) { return !live.contains(entry.first); });
+}
 
+void WidgetBridge::build_pending(std::int64_t now_ns)
+{
     for (auto it = pending_.begin(); it != pending_.end();) {
         if (try_build_entity(*it, now_ns)) {
             it = pending_.erase(it);

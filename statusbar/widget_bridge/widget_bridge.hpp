@@ -260,6 +260,10 @@ class WidgetBridge : public http::WsEndpoint
     void handle_matrix_response(ieee::Eui64 const& entity_id, std::span<std::uint8_t const> response, bool from_get);
     void request_matrix_chunk(ieee::Eui64 const& entity_id, WidgetSpec& spec, std::int64_t now_ns);
     void reconcile_entities(std::int64_t now_ns);
+    /// Entities no longer in @p live are announced as departed and dropped.
+    void forget_departed(std::set<ieee::Eui64> const& live);
+    /// Each discovered entity whose model is in hand gets its widgets.
+    void build_pending(std::int64_t now_ns);
     auto try_build_entity(ieee::Eui64 const& entity_id, std::int64_t now_ns) -> bool;
     void apply_labels(std::uint64_t entity_model_id, WidgetSpec& spec);
 
