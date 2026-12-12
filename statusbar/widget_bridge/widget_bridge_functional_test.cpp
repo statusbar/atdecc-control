@@ -26,6 +26,7 @@
 #include <array>
 #include <format>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -333,17 +334,17 @@ auto matrix_response(uint16_t column, uint16_t row, uint16_t width, uint16_t hei
 }
 
 /// CONTROL_BLOCK 0: "Input 1" spanning controls 0..4 (the meter at 5
-/// stays block-less). Blocks past 0 (jumbo fixtures) are "Blk <k>",
-/// one control each, covering control 7+k.
-auto control_block_descriptor_bytes(uint16_t index = 0) -> std::vector<uint8_t>
+/// stays block-less), or the five from @p first_block_base. Blocks past 0
+/// (jumbo fixtures) are "Blk <k>", one control each, covering control 7+k.
+auto control_block_descriptor_bytes(uint16_t index = 0, uint16_t first_block_base = 0) -> std::vector<uint8_t>
 {
     DescriptorControlBlock d{};
     d.descriptor_index = index;
     if (index == 0) {
         d.object_name.assign("Input 1");
         d.number_of_controls = 5;
-        d.base_control = 0;
-        d.final_control_index = 4;
+        d.base_control = first_block_base;
+        d.final_control_index = uint16_t(first_block_base + 4);
     } else {
         d.object_name.assign(("Blk " + std::to_string(index)).c_str());
         d.number_of_controls = 1;
@@ -451,6 +452,16 @@ class FakeService final : public ControllerService
     /// CONTROL_BLOCKs advertised (jumbo fixtures raise it so the group
     /// summary spans several chunked frames).
     uint16_t control_block_count = 1;
+    /// CONTROLs the configuration counts, when that is fewer than there
+    /// are: an entity whose configuration counts the controls it owns
+    /// itself (IEEE 1722.1-2021 7.2.2) and leaves a block's to the block.
+    std::optional<uint16_t> counted_controls;
+    /// Where block 0, "Input 1", starts.
+    uint16_t first_block_base = 0;
+    /// READ_DESCRIPTORs of CONTROLs from this index on are not answered
+    /// while it is set: a device slower than the bridge, or one that never
+    /// answers. Cleared, the reads held are answered at the next turn.
+    std::optional<uint16_t> hold_controls_from;
 
     void add_entity(Eui64 const& id)
     {
@@ -476,12 +487,16 @@ class FakeService final : public ControllerService
     {
         auto reads = std::exchange(pending_reads_, {});
         for (auto const& [target, type, index] : reads) {
+            if (type == DESCRIPTOR_CONTROL && hold_controls_from.has_value() && index >= *hold_controls_from) {
+                pending_reads_.push_back({target, type, index});
+                continue;
+            }
             std::vector<uint8_t> descriptor;
             bool ok = true;
             if (type == DESCRIPTOR_ENTITY && index == 0) {
                 descriptor = entity_descriptor_bytes();
             } else if (type == DESCRIPTOR_CONFIGURATION && index == 0) {
-                descriptor = configuration_descriptor_bytes(control_count, control_block_count);
+                descriptor = configuration_descriptor_bytes(counted_controls.value_or(control_count), control_block_count);
             } else if (type == DESCRIPTOR_CONTROL && index < control_count) {
                 // Indices past the 8 authored shapes fall into
                 // control_descriptor's Enable template — enough to bulk a
@@ -496,7 +511,7 @@ class FakeService final : public ControllerService
             } else if (type == DESCRIPTOR_MATRIX && index == 0) {
                 descriptor = matrix_descriptor_bytes();
             } else if (type == DESCRIPTOR_CONTROL_BLOCK && index < control_block_count) {
-                descriptor = control_block_descriptor_bytes(index);
+                descriptor = control_block_descriptor_bytes(index, first_block_base);
             } else if (type == DESCRIPTOR_AVB_INTERFACE && index == 0) {
                 descriptor = avb_interface_descriptor_bytes();
             } else {
@@ -1375,6 +1390,141 @@ TEST(widget_bridge, late_client_gets_replay_and_refresh)
     late.send_text_frame("{nope");
     texts = collect(h, late, 3);
     EXPECT_TRUE(!find_op(texts, "error", "malformed").empty());
+}
+
+namespace {
+
+/// The CONTROL indexes among the widgets built for DEVICE, in the order built.
+auto control_widgets(Harness const& h) -> std::vector<uint16_t>
+{
+    std::vector<uint16_t> out;
+    auto const found = h.bridge->entities().find(DEVICE);
+    if (found == h.bridge->entities().end()) {
+        return out;
+    }
+    for (auto const& spec : found->second.widgets) {
+        if (!spec.is_selector && !spec.is_matrix) {
+            out.push_back(spec.control_index);
+        }
+    }
+    return out;
+}
+
+/// The group of the widget for CONTROL @p index of DEVICE.
+auto group_of_control(Harness const& h, uint16_t const index) -> std::string
+{
+    for (auto const& spec : h.bridge->entities().at(DEVICE).widgets) {
+        if (!spec.is_selector && !spec.is_matrix && spec.control_index == index) {
+            return spec.group;
+        }
+    }
+    return "no such widget";
+}
+
+}  // namespace
+
+// IEEE 1722.1-2021 7.2.2 has a configuration count the descriptors it owns
+// itself. This entity's counts three controls, CONTROL 0 to 2; the five of
+// its control block are the block's alone and are found by reading the block.
+// The device is slow to answer for those five, so the three counted controls,
+// the block and the strings are in hand well before they are. The entity is
+// not shown with three controls: it is shown when all eight are read, each
+// once, the block's five under the block's name.
+TEST(widget_bridge, a_blocks_controls_the_configuration_does_not_count_are_shown_with_its_own)
+{
+    Harness h;
+    h.fake->counted_controls = 3;
+    h.fake->first_block_base = 3;
+    h.fake->hold_controls_from = 3;
+    h.fake->add_entity(DEVICE);
+    h.turns(40);
+    EXPECT_TRUE(h.bridge->entities().empty());  // everything the counts list is read; the block's controls are not
+
+    h.fake->hold_controls_from.reset();
+    h.turns(10);
+    EXPECT_TRUE(control_widgets(h) == (std::vector<uint16_t>{0, 1, 2, 3, 4, 5, 6, 7}));
+    EXPECT_EQ(group_of_control(h, 2), std::string{});
+    EXPECT_EQ(group_of_control(h, 3), std::string{"Input 1"});
+    EXPECT_EQ(group_of_control(h, 7), std::string{"Input 1"});
+}
+
+// An entity that counts every control, the block's among them, and names them
+// in the block as well is read the same way: the union, no control twice.
+TEST(widget_bridge, a_blocks_controls_the_configuration_counts_too_are_shown_once)
+{
+    Harness h;
+    h.fake->first_block_base = 3;
+    h.fake->add_entity(DEVICE);
+    h.turns(40);
+    EXPECT_TRUE(control_widgets(h) == (std::vector<uint16_t>{0, 1, 2, 3, 4, 5, 6, 7}));
+    EXPECT_EQ(group_of_control(h, 7), std::string{"Input 1"});
+}
+
+// A control a block names and the device never answers for does not keep the
+// entity from being shown: when the crawl has stood still for three seconds
+// the entity is built from what was read.
+TEST(widget_bridge, a_named_control_the_device_never_answers_for_delays_the_entity_and_no_more)
+{
+    Harness h;
+    h.fake->counted_controls = 3;
+    h.fake->first_block_base = 3;
+    h.fake->hold_controls_from = 7;
+    h.fake->add_entity(DEVICE);
+    h.turns(40);
+    EXPECT_TRUE(h.bridge->entities().empty());  // the read of CONTROL 7 is still out
+    h.now += 2'000'000'000;
+    h.turns(5);
+    EXPECT_TRUE(h.bridge->entities().empty());
+    h.now += 2'000'000'000;
+    h.turns(5);
+    EXPECT_TRUE(control_widgets(h) == (std::vector<uint16_t>{0, 1, 2, 3, 4, 5, 6}));
+}
+
+// A crawl that keeps moving is waited for however long it takes: the grace is
+// for a crawl that stands still, and it starts again each time a read is
+// answered. This device answers for one more control every two seconds.
+TEST(widget_bridge, a_slow_crawl_that_keeps_moving_is_waited_for_to_its_end)
+{
+    Harness h;
+    h.fake->counted_controls = 3;
+    h.fake->first_block_base = 3;
+    h.fake->hold_controls_from = 3;
+    h.fake->add_entity(DEVICE);
+    h.turns(40);
+    for (uint16_t held_from = 4; held_from <= 7; ++held_from) {
+        h.now += 2'000'000'000;
+        h.fake->hold_controls_from = held_from;
+        h.turns(5);
+        EXPECT_TRUE(h.bridge->entities().empty());
+    }
+    h.fake->hold_controls_from.reset();
+    h.turns(10);
+    EXPECT_TRUE(control_widgets(h) == (std::vector<uint16_t>{0, 1, 2, 3, 4, 5, 6, 7}));
+}
+
+// An entity that left while its crawl stood still is waited for afresh when
+// it comes back: the grace that ran out on its first crawl is not carried
+// over to the second.
+TEST(widget_bridge, an_entity_that_left_with_reads_unanswered_is_waited_for_again_when_it_returns)
+{
+    Harness h;
+    h.fake->counted_controls = 3;
+    h.fake->first_block_base = 3;
+    h.fake->hold_controls_from = 3;
+    h.fake->add_entity(DEVICE);
+    h.turns(40);
+    EXPECT_TRUE(h.bridge->entities().empty());
+
+    h.fake->remove_entity(DEVICE);
+    h.turns(3);
+    h.now += 5'000'000'000;  // longer than the grace, with the entity gone
+    h.fake->add_entity(DEVICE);
+    h.turns(40);
+    EXPECT_TRUE(h.bridge->entities().empty());  // the same five reads are out again, and are waited for
+
+    h.fake->hold_controls_from.reset();
+    h.turns(10);
+    EXPECT_TRUE(control_widgets(h) == (std::vector<uint16_t>{0, 1, 2, 3, 4, 5, 6, 7}));
 }
 
 /// Whether a socket can bind ::1 here: the host has IPv6 loopback.

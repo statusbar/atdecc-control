@@ -625,6 +625,7 @@ void WidgetBridge::forget_departed(std::set<Eui64> const& live)
     }
     std::erase_if(pending_, [&](Eui64 const& id) { return !live.contains(id); });
     std::erase_if(strings_deadline_, [&](auto const& entry) { return !live.contains(entry.first); });
+    std::erase_if(crawl_waits_, [&](auto const& entry) { return !live.contains(entry.first); });
 }
 
 void WidgetBridge::build_pending(std::int64_t now_ns)
@@ -639,6 +640,28 @@ void WidgetBridge::build_pending(std::int64_t now_ns)
 }
 
 auto WidgetBridge::try_build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> bool
+{
+    if (!crawl_settled(entity_id, now_ns) || !build_entity(entity_id, now_ns)) {
+        return false;
+    }
+    crawl_waits_.erase(entity_id);
+    return true;
+}
+
+auto WidgetBridge::crawl_settled(Eui64 const& entity_id, std::int64_t now_ns) -> bool
+{
+    std::size_t const queued = ctrl_.queued_descriptor_reads(entity_id);
+    if (queued == 0) {
+        return true;
+    }
+    auto& wait = crawl_waits_[entity_id];
+    if (wait.queued != queued) {
+        wait = CrawlWait{.queued = queued, .deadline_ns = now_ns + CRAWL_GRACE_NS};
+    }
+    return now_ns >= wait.deadline_ns;
+}
+
+auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> bool
 {
     auto const raws = ctrl_.cached_descriptors(entity_id);
 

@@ -13,12 +13,15 @@
 // pump() by hand with a fake ControllerService.
 //
 // Entity lifecycle: ControllerSimple's background crawl caches every
-// descriptor the CONFIGURATION advertises. The bridge watches the
-// entity directory each pump: a new entity is "pending" until its
-// ENTITY + CONFIGURATION + every advertised CONTROL descriptor is
+// descriptor the CONFIGURATION counts and every one a descriptor it
+// reads names as its own (a control block's controls, a unit's blocks).
+// The bridge watches the entity directory each pump: a new entity is
+// "pending" until the crawl has no read of it left to be answered and
+// its ENTITY + CONFIGURATION + every counted CONTROL descriptor is
 // cached, then its widgets are built (symbols from derive_aem_symbols
 // as stable ids), REGISTER_UNSOLICITED_NOTIFICATION is dispatched, and
-// the specs are pushed to every connected client. A departed entity is
+// the specs are pushed to every connected client. A crawl that stands
+// still for CRAWL_GRACE_NS is taken as it is. A departed entity is
 // announced and dropped.
 //
 // Outbound WS discipline: every message goes through a per-client
@@ -264,7 +267,20 @@ class WidgetBridge : public http::WsEndpoint
     void forget_departed(std::set<ieee::Eui64> const& live);
     /// Each discovered entity whose model is in hand gets its widgets.
     void build_pending(std::int64_t now_ns);
+    /// Build the entity's widgets once the whole of its model is read
+    /// (crawl_settled) and build_entity() has what it needs.
     auto try_build_entity(ieee::Eui64 const& entity_id, std::int64_t now_ns) -> bool;
+    /// Whether the controller has no READ_DESCRIPTOR of the entity left to
+    /// be answered, or what it has left has not changed for CRAWL_GRACE_NS.
+    /// A configuration's descriptor_counts may count only the descriptors
+    /// the configuration owns itself (IEEE 1722.1-2021 7.2.2), so the counts
+    /// do not say how many CONTROLs an entity has: a control block's are
+    /// read when the block is. The crawl having nothing left says it.
+    auto crawl_settled(ieee::Eui64 const& entity_id, std::int64_t now_ns) -> bool;
+    /// The widgets of an entity from the descriptors cached for it; false
+    /// while a descriptor it waits for (ENTITY, CONFIGURATION, what the
+    /// counts list, the strings) is not cached.
+    auto build_entity(ieee::Eui64 const& entity_id, std::int64_t now_ns) -> bool;
     void apply_labels(std::uint64_t entity_model_id, WidgetSpec& spec);
 
     void send_to(std::size_t slot, std::string message);
@@ -354,6 +370,19 @@ class WidgetBridge : public http::WsEndpoint
     /// the entity builds anyway with object_name fallbacks.
     static constexpr std::int64_t STRINGS_GRACE_NS = 10'000'000'000;
     std::map<ieee::Eui64, std::int64_t> strings_deadline_;
+
+    /// How long an entity's crawl may stand still, reads queued and none
+    /// answered, before its widgets are built from what was read: a device
+    /// that never answers for a descriptor is shown late, not never.
+    static constexpr std::int64_t CRAWL_GRACE_NS = 3'000'000'000;
+    /// The reads an entity's crawl had left when that number last changed,
+    /// and when the grace for it runs out.
+    struct CrawlWait
+    {
+        std::size_t queued = 0;
+        std::int64_t deadline_ns = 0;
+    };
+    std::map<ieee::Eui64, CrawlWait> crawl_waits_;
 };
 
 }  // namespace statusbar::widget_bridge
