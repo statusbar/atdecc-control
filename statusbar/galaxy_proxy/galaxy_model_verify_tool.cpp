@@ -106,25 +106,10 @@ class Crawler : public net::Pollable
         , out_{out}
         , controller_{VERIFY_CONTROLLER_ENTITY_ID}
     {
+        // A constructor has nobody to hand the result to. valid() says whether
+        // the socket opened, and main() reads it before the crawler is run.
         (void)context_.open(interface_name, avtp::AVTP_ETHERTYPE, &ATDECC_MULTICAST_MAC);
-        nanoavb::AemControllerEntityCallbacks callbacks;
-        callbacks.send_atdecc_multicast = [this](std::span<std::uint8_t const> packet) -> bool {
-            return context_.send(&ATDECC_MULTICAST_MAC, packet).has_value();
-        };
-        callbacks.send_atdecc_unicast = [this](Eui48 const& dest, std::span<std::uint8_t const> packet) -> bool {
-            return context_.send(&dest, packet).has_value();
-        };
-        callbacks.on_aem_response = [this](
-                                        Eui64 /*t*/,
-                                        std::uint16_t cmd,
-                                        std::uint8_t status,
-                                        std::span<std::uint8_t const> /*sent*/,
-                                        std::span<std::uint8_t const> data) { on_response(cmd, status, data); };
-        callbacks.on_aem_timeout = [this](Eui64 /*t*/, std::uint16_t /*cmd*/) {
-            fprintf(stderr, "FAIL: READ_DESCRIPTOR timeout mid-crawl\n");
-            finish(1);
-        };
-        controller_.set_callbacks(std::move(callbacks));
+        controller_.set_callbacks(controller_callbacks());
         controller_.start();
         controller_.discover(target_);
     }
@@ -191,6 +176,29 @@ class Crawler : public net::Pollable
     }
 
   private:
+    /// The controller's sends onto the socket, and its answers and timeouts onto the crawl.
+    [[nodiscard]] auto controller_callbacks() -> nanoavb::AemControllerEntityCallbacks
+    {
+        nanoavb::AemControllerEntityCallbacks callbacks;
+        callbacks.send_atdecc_multicast = [this](std::span<std::uint8_t const> packet) -> bool {
+            return context_.send(&ATDECC_MULTICAST_MAC, packet).has_value();
+        };
+        callbacks.send_atdecc_unicast = [this](Eui48 const& dest, std::span<std::uint8_t const> packet) -> bool {
+            return context_.send(&dest, packet).has_value();
+        };
+        callbacks.on_aem_response = [this](
+                                        Eui64 /*t*/,
+                                        std::uint16_t cmd,
+                                        std::uint8_t status,
+                                        std::span<std::uint8_t const> /*sent*/,
+                                        std::span<std::uint8_t const> data) { on_response(cmd, status, data); };
+        callbacks.on_aem_timeout = [this](Eui64 /*t*/, std::uint16_t /*cmd*/) {
+            fprintf(stderr, "FAIL: READ_DESCRIPTOR timeout mid-crawl\n");
+            finish(1);
+        };
+        return callbacks;
+    }
+
     static constexpr int MAX_INFLIGHT = 4;
     static constexpr std::int64_t TIMEOUT_NS = 60'000'000'000;
 
