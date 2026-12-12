@@ -103,7 +103,7 @@ bool entity_id_in_use(std::string const& interface_name, std::uint64_t id_bits)
 }  // namespace
 
 int main(int argc, char** argv)
-{
+{  // NOLINT(statusbar-block-statements) a long main that waits for a split
     if (argc < 4) {
         fprintf(
             stderr,
@@ -203,6 +203,7 @@ int main(int argc, char** argv)
             (void)reactor.poll_once(10);
         }
     }
+    // The proxy was started above, and not running is all stop() refuses: nothing is left to undo.
     (void)proxy.stop();
     fprintf(stderr, "stopped\n");
     return 0;
