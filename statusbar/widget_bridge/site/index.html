@@ -569,7 +569,9 @@ function classify(w) {
   // user rename never moves a widget between sections.
   const stable = w.mfr || w.name;
   if (w.kind === "matrix") return ["Matrix", stable];
-  if (w.kind === "meter") return ["Meters", null];
+  // A meter no block holds is one of the entity's meter banks. One a block
+  // holds is shown with the block, as the block's other controls are.
+  if (w.kind === "meter" && !w.group) return ["Meters", null];
   const mode = /^(Input \d+)\b/.exec(stable || "");
   if (w.d === "sel" && mode) return ["Inputs", mode[1]];
   if (w.group) {
