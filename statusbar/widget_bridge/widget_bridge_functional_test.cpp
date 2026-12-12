@@ -25,6 +25,7 @@
 
 #include <array>
 #include <format>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -220,9 +221,15 @@ auto control_descriptor(uint16_t index) -> DescriptorControl
     return d;
 }
 
-auto control_descriptor_bytes(uint16_t index) -> std::vector<uint8_t>
+/// CONTROL @p index as the entity serves it. With @p unknown the u bit of
+/// its value type is set: the entity does not know its values now (IEEE
+/// 1722.1-2021 7.3.6.1).
+auto control_descriptor_bytes(uint16_t index, bool const unknown = false) -> std::vector<uint8_t>
 {
-    auto const d = control_descriptor(index);
+    auto d = control_descriptor(index);
+    if (unknown) {
+        d.control_value_type = uint16_t(d.control_value_type.get() | CONTROL_VALUE_TYPE_UNKNOWN_FLAG);
+    }
     auto const bytes = make_const_span(d).first(d.wire_size());
     return {bytes.begin(), bytes.end()};
 }
@@ -462,6 +469,9 @@ class FakeService final : public ControllerService
     /// while it is set: a device slower than the bridge, or one that never
     /// answers. Cleared, the reads held are answered at the next turn.
     std::optional<uint16_t> hold_controls_from;
+    /// CONTROLs the entity does not know the values of now: served with
+    /// the u bit of their value type set.
+    std::set<uint16_t> unknown_controls;
 
     void add_entity(Eui64 const& id)
     {
@@ -501,7 +511,7 @@ class FakeService final : public ControllerService
                 // Indices past the 8 authored shapes fall into
                 // control_descriptor's Enable template — enough to bulk a
                 // jumbo entity out without inventing 600 distinct controls.
-                descriptor = control_descriptor_bytes(index);
+                descriptor = control_descriptor_bytes(index, unknown_controls.contains(index));
             } else if (type == DESCRIPTOR_LOCALE && index == 0) {
                 descriptor = locale_descriptor_bytes();
             } else if (type == DESCRIPTOR_STRINGS && index == 0) {
@@ -1390,6 +1400,98 @@ TEST(widget_bridge, late_client_gets_replay_and_refresh)
     late.send_text_frame("{nope");
     texts = collect(h, late, 3);
     EXPECT_TRUE(!find_op(texts, "error", "malformed").empty());
+}
+
+namespace {
+
+/// The READ_DESCRIPTORs of CONTROL @p index the bridge has sent outside the crawl, answered or not.
+auto control_rereads(Harness& h, uint16_t const index) -> int
+{
+    int count = 0;
+    for (auto const& sent : h.fake->sent()) {
+        AemReadDescriptorCommandPayload asked{};
+        if (sent.command == AEM_COMMAND_READ_DESCRIPTOR && sent.payload.size() >= AemReadDescriptorCommandPayload::LENGTH) {
+            span_load(asked, make_const_span(sent.payload).first(AemReadDescriptorCommandPayload::LENGTH));
+            count += asked.descriptor_type.get() == DESCRIPTOR_CONTROL && asked.descriptor_index.get() == index ? 1 : 0;
+        }
+    }
+    return count;
+}
+
+/// The oldest READ_DESCRIPTOR the bridge sent and has no answer to, answered with CONTROL @p index as
+/// the entity serves it now.
+auto answer_control_reread(Harness& h, uint16_t const index) -> bool
+{
+    std::vector<uint8_t> response(AemReadDescriptorResponsePayload::LENGTH, 0);
+    auto const descriptor = control_descriptor_bytes(index, h.fake->unknown_controls.contains(index));
+    response.insert(response.end(), descriptor.begin(), descriptor.end());
+    return h.fake->complete(AEM_COMMAND_READ_DESCRIPTOR, AEM_STATUS_SUCCESS, response);
+}
+
+}  // namespace
+
+// IEEE 1722.1-2021 7.3.6.1: the u bit of a control's value type says its value "is not known or does
+// not yet exist". An entity that measures a control sets it while it could not read one of the values
+// (a sensor missing), and nothing carries the bit but the descriptor: no command, no notification. The
+// bridge shows such a control as not known, and reads its descriptor again when the entity tells of a
+// value for it, since that is when it may have become known; the clients are told when the bit changed.
+TEST(widget_bridge, a_control_the_entity_does_not_know_is_marked_and_read_again_when_it_tells_of_a_value)
+{
+    Harness h;
+    h.fake->unknown_controls = {5};  // Levels, a read-only array of two
+    WsClient client{h.addr()};
+    EXPECT_TRUE(upgrade(h, client));
+    h.fake->add_entity(DEVICE);
+    auto const built = collect(h, client, 40);
+    auto const levels = find_op(built, "widget", "\"name\":\"Levels\"");
+    EXPECT_TRUE(levels.find("\"unknown\":true") != std::string::npos);
+    // A control the entity knows says nothing of it.
+    auto const gain = find_op(built, "widget", "\"name\":\"Gain\"");
+    EXPECT_TRUE(!gain.empty() && gain.find("unknown") == std::string::npos);
+    EXPECT_EQ(control_rereads(h, 5), 0);
+
+    // The entity tells of a value while the control is still not known: the descriptor is read
+    // again, the bit is as it was, and the value message says the control is still not known.
+    std::array<uint8_t, 12> reading{0x00, 0x1A, 0x00, 0x05, 0xC1, 0xA0, 0x00, 0x00, 0xC2, 0x20, 0x00, 0x00};  // -20, -40
+    h.fake->sink().on_unsolicited(DEVICE, AEM_COMMAND_GET_CONTROL, AEM_STATUS_SUCCESS, reading);
+    auto const still = collect(h, client, 10);
+    EXPECT_EQ(control_rereads(h, 5), 1);
+    EXPECT_TRUE(find_op(still, "value", "\"control\":5").find("\"unknown\":true") != std::string::npos);
+    EXPECT_TRUE(answer_control_reread(h, 5));
+    // The answer changed nothing, so nobody is told anything.
+    EXPECT_TRUE(find_op(collect(h, client, 5), "value", "\"control\":5").empty());
+
+    // Told again within the time the bridge waits between two readings of a descriptor: not read.
+    reading[5] = 0xB0;  // -22
+    h.fake->sink().on_unsolicited(DEVICE, AEM_COMMAND_GET_CONTROL, AEM_STATUS_SUCCESS, reading);
+    (void)collect(h, client, 10);
+    EXPECT_EQ(control_rereads(h, 5), 1);
+
+    // The sensor is back: the entity knows the control, and tells of its value. After the wait the
+    // descriptor is read again, the bit is clear, and the clients are told so.
+    h.fake->unknown_controls.clear();
+    h.now += 2'000'000'000;
+    reading[5] = 0xC0;  // -24
+    h.fake->sink().on_unsolicited(DEVICE, AEM_COMMAND_GET_CONTROL, AEM_STATUS_SUCCESS, reading);
+    (void)collect(h, client, 10);
+    EXPECT_EQ(control_rereads(h, 5), 2);
+    EXPECT_TRUE(answer_control_reread(h, 5));
+    auto const known = collect(h, client, 10);
+    EXPECT_TRUE(find_op(known, "value", "\"control\":5").find("\"unknown\":false") != std::string::npos);
+
+    // Known, it is a control like any other: a value is told, and its descriptor is left alone.
+    h.now += 2'000'000'000;
+    reading[5] = 0xD0;  // -26
+    h.fake->sink().on_unsolicited(DEVICE, AEM_COMMAND_GET_CONTROL, AEM_STATUS_SUCCESS, reading);
+    auto const after = collect(h, client, 10);
+    EXPECT_EQ(control_rereads(h, 5), 2);
+    EXPECT_TRUE(find_op(after, "value", "\"control\":5").find("\"unknown\":false") != std::string::npos);
+    // A client that joins now is shown the control as known.
+    WsClient late{h.addr()};
+    EXPECT_TRUE(upgrade(h, late));
+    auto const replay = collect(h, late, 20);
+    auto const levels_now = find_op(replay, "widget", "\"name\":\"Levels\"");
+    EXPECT_TRUE(!levels_now.empty() && levels_now.find("unknown") == std::string::npos);
 }
 
 namespace {

@@ -130,9 +130,22 @@ auto dispatch_array_element_type(std::uint16_t value_type, F&& f) -> bool
     }
 }
 
+/// project_control() but for whether the entity knows the values: the
+/// kind, the range and the numbers.
+[[nodiscard]] auto project_control_shape(DescriptorControl const& d) -> ControlProjection;
+
 }  // namespace
 
 auto project_control(DescriptorControl const& d) -> ControlProjection
+{
+    auto out = project_control_shape(d);
+    out.unknown = unpack_control_value_type(d.control_value_type.get()).unknown;
+    return out;
+}
+
+namespace {
+
+auto project_control_shape(DescriptorControl const& d) -> ControlProjection
 {
     ControlProjection out;
     auto const bits = unpack_control_value_type(d.control_value_type.get());
@@ -261,6 +274,8 @@ auto project_control(DescriptorControl const& d) -> ControlProjection
 
     return out;  // opaque
 }
+
+}  // namespace
 
 auto encode_control_values(DescriptorControl const& d, std::span<double const> values)
     -> std::optional<statusbar::sg14::inplace_vector<std::uint8_t, 508>>

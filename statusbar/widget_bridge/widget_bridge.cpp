@@ -251,6 +251,28 @@ void WidgetBridge::pump_control_sweeps(std::int64_t now_ns)
 
 void WidgetBridge::handle_event(ControllerEvent const& event, std::int64_t now_ns)
 {
+    route_event(event, now_ns);
+    follow_control_knowledge(event, now_ns);
+}
+
+void WidgetBridge::follow_control_knowledge(ControllerEvent const& event, std::int64_t const now_ns)
+{
+    if (auto const* completed = std::get_if<CommandCompletedEvent>(&event)) {
+        if (completed->command_type == AEM_COMMAND_READ_DESCRIPTOR && completed->ok()) {
+            handle_control_descriptor_response(completed->entity_id, completed->response);
+        }
+    }
+    if (auto const* unsolicited = std::get_if<UnsolicitedEvent>(&event)) {
+        bool const of_a_control =
+            unsolicited->command_type == AEM_COMMAND_SET_CONTROL || unsolicited->command_type == AEM_COMMAND_GET_CONTROL;
+        if (of_a_control && unsolicited->aem_status == AEM_STATUS_SUCCESS) {
+            reread_unknown_control(unsolicited->entity_id, unsolicited->response, now_ns);
+        }
+    }
+}
+
+void WidgetBridge::route_event(ControllerEvent const& event, std::int64_t now_ns)
+{
     if (auto const* completed = std::get_if<CommandCompletedEvent>(&event)) {
         if (completed->command_type == AEM_COMMAND_GET_AVB_INFO) {
             if (completed->ok()) {
@@ -446,6 +468,74 @@ void WidgetBridge::handle_control_response(
     }
     spec->projection.current = *values;
     broadcast_scoped(entity_id, *spec, message_value(entity_id, *spec));
+}
+
+namespace {
+
+/// The CONTROL a GET_CONTROL or SET_CONTROL body is of; nullopt for a body
+/// that is too short or of another descriptor type.
+auto control_of(std::span<std::uint8_t const> const response) -> std::optional<std::uint16_t>
+{
+    if (response.size() < AemControlPayloadHeader::LENGTH) {
+        return std::nullopt;
+    }
+    AemControlPayloadHeader hdr{};
+    span_load(hdr, response.first(AemControlPayloadHeader::LENGTH));
+    return hdr.descriptor_type.get() == DESCRIPTOR_CONTROL ? std::optional{hdr.descriptor_index.get()} : std::nullopt;
+}
+
+}  // namespace
+
+auto WidgetBridge::widget_of_control(Eui64 const& entity_id, std::uint16_t const control_index) -> WidgetSpec*
+{
+    auto const entity_it = entities_.find(entity_id);
+    return entity_it == entities_.end() ? nullptr : entity_it->second.find(control_index);
+}
+
+void WidgetBridge::request_control_descriptor(Eui64 const& entity_id, std::uint16_t const control_index, std::int64_t const now_ns)
+{
+    ControllerAction action{};
+    action.kind = ControllerActionKind::ReadDescriptor;
+    action.request.talker_entity_id = entity_id;
+    action.request.desc_type = DESCRIPTOR_CONTROL;
+    action.request.desc_index = control_index;
+    ctrl_.dispatch(action, now_ns);
+}
+
+void WidgetBridge::reread_unknown_control(Eui64 const& entity_id, std::span<std::uint8_t const> response, std::int64_t const now_ns)
+{
+    auto const index = control_of(response);
+    auto* const spec = index.has_value() ? widget_of_control(entity_id, *index) : nullptr;
+    if (spec == nullptr || !spec->projection.unknown) {
+        return;
+    }
+    if (spec->descriptor_asked_ns.has_value() && now_ns - *spec->descriptor_asked_ns < UNKNOWN_REREAD_NS) {
+        return;
+    }
+    spec->descriptor_asked_ns = now_ns;
+    request_control_descriptor(entity_id, spec->control_index, now_ns);
+}
+
+void WidgetBridge::handle_control_descriptor_response(Eui64 const& entity_id, std::span<std::uint8_t const> response)
+{
+    // AemReadDescriptorResponsePayload header, then the descriptor, which
+    // names its own type and index.
+    if (response.size() < AemReadDescriptorResponsePayload::LENGTH + DescriptorControl::LENGTH) {
+        return;
+    }
+    DescriptorControl d{};
+    span_load_padded(d, response.subspan(AemReadDescriptorResponsePayload::LENGTH));
+    auto* const spec =
+        d.descriptor_type.get() == DESCRIPTOR_CONTROL ? widget_of_control(entity_id, d.descriptor_index.get()) : nullptr;
+    bool const unknown = unpack_control_value_type(d.control_value_type.get()).unknown;
+    if (spec != nullptr && spec->projection.unknown != unknown) {
+        // The bit alone: the values come by GET_CONTROL and its notifications,
+        // and the rest of a descriptor does not change while an entity runs.
+        spec->descriptor.control_value_type = d.control_value_type;
+        spec->projection.unknown = unknown;
+        spec->unknown_seen = true;
+        broadcast_scoped(entity_id, *spec, message_value(entity_id, *spec));
+    }
 }
 
 void WidgetBridge::handle_selector_response(Eui64 const& entity_id, std::span<std::uint8_t const> response)
@@ -1818,20 +1908,24 @@ auto WidgetBridge::message_entity(EntityWidgets const& e) -> std::string
     return out;
 }
 
-auto WidgetBridge::message_widget(EntityWidgets const& e, WidgetSpec const& spec) -> std::string
+namespace {
+
+/// Which control of which entity a "widget" or a "value" message is of.
+void write_address(JsonWriter& w, std::string_view const op, Eui64 const& entity_id, WidgetSpec const& spec)
 {
-    auto const& p = spec.projection;
-    std::string out;
-    JsonWriter w{out};
-    w.begin_object();
-    w.field("op", "widget");
-    w.field_hex64("entity", e.entity_id.to_uint64());
+    w.field("op", op);
+    w.field_hex64("entity", entity_id.to_uint64());
     w.field("control", std::int64_t{spec.control_index});
     if (spec.is_selector) {
         w.field("d", "sel");
     } else if (spec.is_matrix) {
         w.field("d", "mx");
     }
+}
+
+/// What a widget is called and where it is shown.
+void write_widget_names(JsonWriter& w, WidgetSpec const& spec)
+{
     if (!spec.group.empty()) {
         w.field("group", spec.group);
     }
@@ -1845,8 +1939,20 @@ auto WidgetBridge::message_widget(EntityWidgets const& e, WidgetSpec const& spec
     if (!spec.mfr_name.empty()) {
         w.field("mfr", spec.mfr_name);
     }
+}
+
+/// The kind of widget, whether it is set, whether the entity knows its
+/// values, and the range and units of the kinds that have them.
+void write_widget_kind(JsonWriter& w, ControlProjection const& p)
+{
     w.field("kind", widget_kind_name(p.kind));
     w.field("ro", p.read_only);
+    if (p.unknown) {
+        // The entity does not know the control's values (the u bit of its
+        // value type): the numbers the widget carries are what the control
+        // holds, not readings.
+        w.field("unknown", true);
+    }
     if (p.kind == WidgetKind::slider || p.kind == WidgetKind::toggle || p.kind == WidgetKind::meter ||
         p.kind == WidgetKind::matrix || p.kind == WidgetKind::identify) {
         w.field("min", p.minimum);
@@ -1856,55 +1962,116 @@ auto WidgetBridge::message_widget(EntityWidgets const& e, WidgetSpec const& spec
         w.field("unit", std::int64_t{p.unit_code});
         w.field("unit_multiplier", std::int64_t{p.unit_multiplier});
     }
+}
+
+/// @p labels as the array @p key.
+void write_labels(JsonWriter& w, std::string_view const key, std::vector<std::string> const& labels)
+{
+    w.begin_array(key);
+    for (auto const& label : labels) {
+        w.element(std::string_view{label});
+    }
+    w.end_array();
+}
+
+/// A matrix's size and the names of its rows.
+void write_matrix_shape(JsonWriter& w, WidgetSpec const& spec)
+{
+    w.field("width", std::int64_t{spec.matrix_width});
+    w.field("height", std::int64_t{spec.matrix_height});
+    if (!spec.row_labels.empty()) {
+        write_labels(w, "rows", spec.row_labels);
+    }
+}
+
+/// A select's options and their names.
+void write_select_options(JsonWriter& w, ControlProjection const& p)
+{
+    w.begin_array("options");
+    for (auto const v : p.options) {
+        w.element(v);
+    }
+    w.end_array();
+    if (!p.option_labels.empty()) {
+        write_labels(w, "labels", p.option_labels);
+    }
+}
+
+/// What the kinds with more to say than a range have: a slider's value
+/// names, a matrix's size, a select's options, a text's text.
+void write_widget_details(JsonWriter& w, WidgetSpec const& spec)
+{
+    auto const& p = spec.projection;
     if (p.kind == WidgetKind::slider && !spec.value_labels.empty()) {
         // Multi-value sliders: one label per entry of `values`.
-        w.begin_array("labels");
-        for (auto const& label : spec.value_labels) {
-            w.element(std::string_view{label});
-        }
-        w.end_array();
+        write_labels(w, "labels", spec.value_labels);
     }
     if (p.kind == WidgetKind::matrix) {
-        w.field("width", std::int64_t{spec.matrix_width});
-        w.field("height", std::int64_t{spec.matrix_height});
-        if (!spec.row_labels.empty()) {
-            w.begin_array("rows");
-            for (auto const& label : spec.row_labels) {
-                w.element(std::string_view{label});
-            }
-            w.end_array();
-        }
+        write_matrix_shape(w, spec);
     }
     if (p.kind == WidgetKind::select) {
-        w.begin_array("options");
-        for (auto const v : p.options) {
-            w.element(v);
-        }
-        w.end_array();
-        if (!p.option_labels.empty()) {
-            w.begin_array("labels");
-            for (auto const& label : p.option_labels) {
-                w.element(std::string_view{label});
-            }
-            w.end_array();
-        }
+        write_select_options(w, p);
     }
     if (p.kind == WidgetKind::text) {
         w.field("text", p.text);
     }
-    if (!p.current.empty()) {
-        // JsonMessage allows one array per message; `options` wins for
-        // selects, whose single current value travels as `value`.
-        if (p.kind == WidgetKind::select) {
-            w.field("value", p.current.front());
-        } else {
-            w.begin_array("values");
-            for (auto const v : p.current) {
-                w.element(v);
-            }
-            w.end_array();
-        }
+}
+
+/// The values @p p holds, as the array "values".
+void write_values(JsonWriter& w, ControlProjection const& p)
+{
+    w.begin_array("values");
+    for (auto const v : p.current) {
+        w.element(v);
     }
+    w.end_array();
+}
+
+/// A widget's current values, when it has any.
+void write_widget_current(JsonWriter& w, ControlProjection const& p)
+{
+    if (p.current.empty()) {
+        return;
+    }
+    // JsonMessage allows one array per message; `options` wins for
+    // selects, whose single current value travels as `value`.
+    if (p.kind == WidgetKind::select) {
+        w.field("value", p.current.front());
+    } else {
+        write_values(w, p);
+    }
+}
+
+/// Everything a "widget" message says of @p spec, a control of @p entity_id.
+void write_widget(JsonWriter& w, Eui64 const& entity_id, WidgetSpec const& spec)
+{
+    write_address(w, "widget", entity_id, spec);
+    write_widget_names(w, spec);
+    write_widget_kind(w, spec.projection);
+    write_widget_details(w, spec);
+    write_widget_current(w, spec.projection);
+}
+
+/// Everything a "value" message says of @p spec: its values, and, for a
+/// control that is or has been not known, whether it is known now, so that
+/// a client hears of it becoming known too.
+void write_value(JsonWriter& w, Eui64 const& entity_id, WidgetSpec const& spec)
+{
+    write_address(w, "value", entity_id, spec);
+    write_values(w, spec.projection);
+    if (spec.projection.unknown || spec.unknown_seen) {
+        w.field("unknown", spec.projection.unknown);
+    }
+}
+
+}  // namespace
+
+auto WidgetBridge::message_widget(EntityWidgets const& e, WidgetSpec const& spec) -> std::string
+{
+    std::string out;
+    JsonWriter w{out};
+    w.begin_object();
+    write_widget(w, e.entity_id, spec);
     w.end_object();
     return out;
 }
@@ -1983,19 +2150,7 @@ auto WidgetBridge::message_value(Eui64 const& entity_id, WidgetSpec const& spec)
     std::string out;
     JsonWriter w{out};
     w.begin_object();
-    w.field("op", "value");
-    w.field_hex64("entity", entity_id.to_uint64());
-    w.field("control", std::int64_t{spec.control_index});
-    if (spec.is_selector) {
-        w.field("d", "sel");
-    } else if (spec.is_matrix) {
-        w.field("d", "mx");
-    }
-    w.begin_array("values");
-    for (auto const v : spec.projection.current) {
-        w.element(v);
-    }
-    w.end_array();
+    write_value(w, entity_id, spec);
     w.end_object();
     return out;
 }

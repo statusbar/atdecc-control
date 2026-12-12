@@ -68,6 +68,9 @@
   .metercell { flex: 1; max-width: 10px; height: 100%; background: var(--bg); border-radius: 1px;
                display: flex; align-items: flex-end; overflow: hidden; }
   .meterfill { width: 100%; background: var(--good); min-height: 1px; }
+  /* A control the entity says it does not know: no bars, and a dash for the number. */
+  .unknown .meterfill { visibility: hidden; }
+  .unknown .val { color: var(--dim); }
   /* Multi-value linear controls: one labelled slider line per entry. */
   .multibank { display: flex; flex-direction: column; gap: 0.25rem; flex: 1; }
   .multirow { display: flex; align-items: center; gap: 0.6rem; }
@@ -340,6 +343,9 @@ function handle(msg) {
       } else {
         w.values = msg.values;
       }
+      // A control the entity said it did not know says in each value
+      // message whether that is still so.
+      if (msg.unknown !== undefined) w.unknown = msg.unknown;
       updateWidget(msg.entity, w);
       break;
     }
@@ -1186,8 +1192,8 @@ function buildWidget(entity, w) {
     }
     const peak = document.createElement("span");
     peak.className = "val";
-    const top = (w.values || []).length ? Math.max(...w.values.map(Number)) : lo;
-    peak.textContent = fmtValue(displayValue(top, w.unit, w.unit_multiplier), displayStep(w.step, w.unit, w.unit_multiplier)) + unitSuffix(w.unit, w.unit_multiplier);
+    peak.textContent = meterPeakText(w);
+    box.classList.toggle("unknown", !!w.unknown);
     row.append(bank, peak);
   } else if (w.kind === "matrix") {
     box.classList.add("wide");
@@ -1257,6 +1263,18 @@ function buildWidget(entity, w) {
   return box;
 }
 
+// What a meter says beside its bars: the highest of its values, in its
+// unit and to its step there (a step of 1 with a multiplier of -1 is a
+// tenth). A control the entity says it does not know (the u bit of its
+// value type, "unknown" in its messages) shows a dash: the numbers it
+// holds are not readings.
+function meterPeakText(w) {
+  if (w.unknown) return "\u2013";
+  const top = (w.values || []).length ? Math.max(...w.values.map(Number)) : Number(w.min ?? -90);
+  return fmtValue(displayValue(top, w.unit, w.unit_multiplier), displayStep(w.step, w.unit, w.unit_multiplier)) +
+    unitSuffix(w.unit, w.unit_multiplier);
+}
+
 function updateWidget(entity, w) {
   const box = document.getElementById(widgetDomId(entity, w));
   if (!box) return;
@@ -1298,10 +1316,8 @@ function updateWidget(entity, w) {
       if (fills[i]) fills[i].style.height = `${Math.max(0, Math.min(100, ((Number(mv) - lo) / (hi - lo)) * 100))}%`;
     });
     const peak = box.querySelector(".val");
-    if (peak) {
-      const top = (w.values || []).length ? Math.max(...w.values.map(Number)) : lo;
-      peak.textContent = fmtValue(displayValue(top, w.unit, w.unit_multiplier), w.step) + unitSuffix(w.unit, w.unit_multiplier);
-    }
+    if (peak) peak.textContent = meterPeakText(w);
+    box.classList.toggle("unknown", !!w.unknown);
   }
 }
 

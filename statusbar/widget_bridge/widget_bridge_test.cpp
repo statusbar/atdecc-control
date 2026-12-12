@@ -71,6 +71,45 @@ TEST(widget_bridge, decode_tolerates_padded_control_body)
     EXPECT_TRUE(two.has_value() && two->size() == 2 && (*two)[0] == 1.0 && (*two)[1] == 2.0);
 }
 
+// A reading in whole numbers that its units make tenths (IEEE 1722.1-2021 7.3.3: a power of ten of
+// -1), as a host shows its temperatures: an array of INT16 is a meter with every item, in wire
+// numbers, and the multiplier beside them for a client to show 342.6 for 3426. The u bit of its value
+// type (7.3.6.1: the value "is not known or does not yet exist") is projected as it is in the descriptor.
+TEST(widget_bridge, a_reading_in_tenths_is_a_meter_with_its_multiplier_and_whether_it_is_known)
+{
+    ArrayView<int16_t> view{};
+    view.minimum = 2731;
+    view.maximum = 3581;
+    view.step = 1;
+    view.default_value = 3231;
+    view.unit = ControlUnits{-1, UNIT_CODE_KELVIN};
+    view.current = {3426, 3530};
+
+    DescriptorControl known{};
+    EXPECT_TRUE(init_array<int16_t>(known, view, /*read_only=*/true));
+    auto const shown = project_control(known);
+    EXPECT_TRUE(shown.kind == WidgetKind::meter);
+    EXPECT_TRUE(shown.read_only);
+    EXPECT_FALSE(shown.unknown);
+    EXPECT_TRUE(shown.current == (std::vector<double>{3426.0, 3530.0}));
+    EXPECT_EQ(shown.minimum, 2731.0);
+    EXPECT_EQ(shown.maximum, 3581.0);
+    EXPECT_EQ(shown.step, 1.0);
+    EXPECT_EQ(shown.unit_code, UNIT_CODE_KELVIN);
+    EXPECT_EQ(shown.unit_multiplier, -1);
+
+    DescriptorControl not_known{};
+    EXPECT_TRUE(init_array<int16_t>(not_known, view, /*read_only=*/true, /*unknown=*/true));
+    auto const marked = project_control(not_known);
+    EXPECT_TRUE(marked.unknown);
+    // The bit says nothing else of the control: it is the same meter with the same numbers.
+    EXPECT_TRUE(marked.kind == WidgetKind::meter && marked.read_only && marked.current == shown.current);
+    // A value body is decoded for it as for any control.
+    std::array<uint8_t, 4> const body{0x0D, 0x62, 0x0D, 0xCA};
+    auto const values = decode_control_values(not_known, make_const_span(body));
+    EXPECT_TRUE(values.has_value() && *values == (std::vector<double>{3426.0, 3530.0}));
+}
+
 //
 // Test Runner
 //

@@ -83,10 +83,12 @@ struct WidgetSpec
     std::string authored_name;        ///< the blob's authored object_name (what an empty SET_NAME resets to)
     std::string group;                ///< containing CONTROL_BLOCK's name, "" = block-less
     ControlProjection projection;
-    std::vector<std::string> value_labels{};           ///< multi-value linear only: per-value localized names, "" where unauthored
-    bool refresh_pending = false;                      ///< a client "get" awaits its GET_CONTROL result — answer even if unchanged
-    atdecc::aem::DescriptorControl descriptor{};       ///< CONTROL only: parsed copy for the value codecs
-    std::vector<atdecc::aem::SignalSource> sources{};  ///< selector only: the authored source list
+    std::vector<std::string> value_labels{};  ///< multi-value linear only: per-value localized names, "" where unauthored
+    bool refresh_pending = false;             ///< a client "get" awaits its GET_CONTROL result — answer even if unchanged
+    bool unknown_seen = false;                ///< the control has been held as not known: its value messages say which it is now
+    std::optional<std::int64_t> descriptor_asked_ns{};  ///< CONTROL held as not known: when its descriptor was last asked for again
+    atdecc::aem::DescriptorControl descriptor{};        ///< CONTROL only: parsed copy for the value codecs
+    std::vector<atdecc::aem::SignalSource> sources{};   ///< selector only: the authored source list
 
     // Matrix only: grid shape, cell wire type, and the chunked-read
     // cursor (a full grid exceeds one AECP payload, so it loads as
@@ -232,7 +234,17 @@ class WidgetBridge : public http::WsEndpoint
         bool connections_replayed = false;
     };
 
+    /// One event of the controller: routed to what handles its command,
+    /// then looked at for what it says of a control held as not known.
     void handle_event(atdecc_tools::ControllerEvent const& event, std::int64_t now_ns);
+    /// A completed command or an unsolicited notification, to the handler
+    /// of its command.
+    void route_event(atdecc_tools::ControllerEvent const& event, std::int64_t now_ns);
+    /// What an event means for a control held as not known: an unsolicited
+    /// value has its descriptor read again (reread_unknown_control), and a
+    /// CONTROL descriptor that was read is taken
+    /// (handle_control_descriptor_response).
+    void follow_control_knowledge(atdecc_tools::ControllerEvent const& event, std::int64_t now_ns);
 
     // -- stream connections (ConnectionModel) --
     void observe_connections(atdecc_tools::ControllerEvent const& event, std::int64_t now_ns);
@@ -342,6 +354,28 @@ class WidgetBridge : public http::WsEndpoint
     /// so the crawl's copy can predate them.
     void request_interface_descriptor(ieee::Eui64 const& entity_id, InterfaceInfo const& iface, std::int64_t now_ns);
     void handle_interface_descriptor_response(ieee::Eui64 const& entity_id, std::span<std::uint8_t const> response);
+
+    // -- a control the entity says it does not know (the u bit, 7.3.6.1) --
+    // The bit is in the CONTROL descriptor alone: no command carries it and
+    // no notification tells of its change. A control held as not known is
+    // one whose values the entity is expected to learn, so when the entity
+    // tells of a value for it the bridge reads its descriptor again, no
+    // more often than UNKNOWN_REREAD_NS, and tells the clients when the
+    // bit has changed. A control that turns not known later is found when
+    // the entity is next read as a whole.
+    static constexpr std::int64_t UNKNOWN_REREAD_NS = 2'000'000'000;
+    /// The widget of CONTROL @p control_index of @p entity_id; nullptr when
+    /// the bridge has built no such entity or it has no such control.
+    [[nodiscard]] auto widget_of_control(ieee::Eui64 const& entity_id, std::uint16_t control_index) -> WidgetSpec*;
+    /// One READ_DESCRIPTOR of CONTROL @p control_index, outside the crawl.
+    void request_control_descriptor(ieee::Eui64 const& entity_id, std::uint16_t control_index, std::int64_t now_ns);
+    /// The control @p response (a GET/SET_CONTROL body) is of, when the
+    /// bridge holds it as not known and has not asked lately: its
+    /// descriptor is asked for again.
+    void reread_unknown_control(ieee::Eui64 const& entity_id, std::span<std::uint8_t const> response, std::int64_t now_ns);
+    /// A CONTROL descriptor read again: the widget's u bit follows it, and
+    /// the clients are told when it changed.
+    void handle_control_descriptor_response(ieee::Eui64 const& entity_id, std::span<std::uint8_t const> response);
     /// The descriptor's gPTP port fields (everything but the name) into @p iface.
     static void fill_interface_fields(InterfaceInfo& iface, atdecc::aem::DescriptorAvbInterface const& d);
     void pump_avb_info(std::int64_t now_ns);

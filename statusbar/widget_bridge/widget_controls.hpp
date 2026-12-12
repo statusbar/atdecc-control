@@ -50,6 +50,10 @@ struct ControlProjection
     WidgetKind kind = WidgetKind::opaque;
     std::uint16_t value_type = 0;  ///< masked CONTROL_* family value
     bool read_only = false;
+    /// The u bit of control_value_type: the entity says the control's
+    /// value "is not known or does not yet exist" (IEEE 1722.1-2021
+    /// 7.3.6.1). The numbers it carries are not to be shown as readings.
+    bool unknown = false;
     std::uint16_t count = 0;  ///< linear: entries; selector: 1
 
     // Linear family (first entry's shape; multi-entry linear controls are
