@@ -987,6 +987,23 @@ TEST(widget_bridge, end_to_end_specs_set_unsolicited_departure)
         EXPECT_TRUE(flipped->array_values.size() == 1 && flipped->array_values[0] == 1.0);
     }
 
+    // -- a read-only control's change comes as an unsolicited GET_CONTROL (IEEE 1722.1-2021 7.5.2: "the
+    // GET version of the response is sent"): it reaches every client like the SET_CONTROL above --
+    std::array<uint8_t, 5> const reading_body{0x00, 0x1A, 0x00, 0x02, 0x00};
+    h.fake->sink().on_unsolicited(DEVICE, AEM_COMMAND_GET_CONTROL, AEM_STATUS_SUCCESS, reading_body);
+    texts = collect(h, client, 3);
+    auto const read_back = json_scan(find_op(texts, "value", "\"control\":2"));
+    EXPECT_TRUE(read_back.has_value());
+    if (read_back.has_value()) {
+        EXPECT_TRUE(read_back->array_values.size() == 1 && read_back->array_values[0] == 0.0);
+    }
+    // One that failed is no news of a value.
+    h.fake->sink().on_unsolicited(DEVICE, AEM_COMMAND_GET_CONTROL, AEM_STATUS_NO_SUCH_DESCRIPTOR, unsolicited_body);
+    texts = collect(h, client, 3);
+    EXPECT_TRUE(find_op(texts, "value", "\"control\":2").empty());
+    h.fake->sink().on_unsolicited(DEVICE, AEM_COMMAND_SET_CONTROL, AEM_STATUS_SUCCESS, unsolicited_body);
+    (void)collect(h, client, 3);  // Enable back on, as the rest of the test has it
+
     // -- SIGNAL_SELECTOR: authored sources become a labeled select in its
     // own index namespace ("d":"sel"), and the round trip maps option
     // index <-> source triple --

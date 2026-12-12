@@ -367,7 +367,13 @@ void WidgetBridge::handle_event(ControllerEvent const& event, std::int64_t now_n
         return;
     }
     if (auto const* unsolicited = std::get_if<UnsolicitedEvent>(&event)) {
-        if (unsolicited->command_type == AEM_COMMAND_SET_CONTROL && unsolicited->aem_status == AEM_STATUS_SUCCESS) {
+        // A control's value changed at the entity. IEEE 1722.1-2021 7.5.2: the notification is a
+        // SET_CONTROL response, and "If the object, such as a CONTROL, is read only then the GET version
+        // of the response is sent": a reading the entity measures comes as GET_CONTROL. The two carry
+        // the control and its values alike.
+        bool const control_changed =
+            unsolicited->command_type == AEM_COMMAND_SET_CONTROL || unsolicited->command_type == AEM_COMMAND_GET_CONTROL;
+        if (control_changed && unsolicited->aem_status == AEM_STATUS_SUCCESS) {
             handle_control_response(
                 unsolicited->entity_id, unsolicited->aem_status, unsolicited->response, ValueSource::unsolicited);
         }
