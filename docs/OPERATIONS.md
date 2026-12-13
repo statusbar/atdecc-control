@@ -21,10 +21,10 @@ alias `<pi>` for it. Adapt the device addresses to your own:
 ## Building the deb (mac host)
 
 ```sh
-../container-build.sh atdecc-control   # umbrella, dependency-aware
+../scripts/container-build.sh atdecc-control   # umbrella, dependency-aware
 ```
 
-Since 2026-09-01 the umbrella's top-level `./container-build.sh`
+Since 2026-09-01 the umbrella's `./scripts/container-build.sh`
 discovers this tree (any nested package with its own
 `scripts/container-build.sh`) and rebuilds a stale dependency deb
 FIRST — always prefer it over calling `scripts/container-build.sh`
@@ -32,7 +32,7 @@ directly, which installs whatever `core`/`crypto`/`audio`/`avb` debs
 already sit in `../deb-output/` and will silently link an old
 library if one of them changed (this bit a live deploy: the bridge
 shipped without avb's LOCALE→STRINGS chase while the local build had
-it). The umbrella aggregate (`local-build.sh`) also configures,
+it). The umbrella aggregate (`scripts/local-build.sh`) also configures,
 builds, and tests this tree with everything else. Output:
 `../deb-output/statusbar-atdecc-control_<ver>-<buildid>_arm64.deb`.
 
@@ -208,7 +208,7 @@ canonical path.
 ## Widget bridge on the Pi
 
 The web control surface runs as a systemd service. The statusbar Pi 5
-image (`build-pi5-image.sh` in the umbrella) installs and enables
+image (`scripts/build-pi5-image.sh` in the umbrella) installs and enables
 `statusbar-widget-bridge.service`, which runs the bridge on eth0 on
 port 80 with the reference site, and advertises it over mDNS as
 `_http._tcp`. Open `http://<hostname>.local/`, or any of the card's

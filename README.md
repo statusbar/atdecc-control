@@ -14,7 +14,7 @@ libraries.
 
 Build core, crypto, audio and avb first (each with its own
 `local-build.sh`), then run `./local-build.sh`. In an umbrella
-checkout, `../container-build.sh atdecc-control` makes the .deb.
+checkout, `../scripts/container-build.sh atdecc-control` makes the .deb.
 
 There is no authentication, so run it on an isolated control network (see
 [Security](#security)).
