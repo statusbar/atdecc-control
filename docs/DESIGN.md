@@ -158,6 +158,7 @@ Server to browser:
 | `value` | a control's values: a GET result, a SET confirmation or an unsolicited change |
 | `interface` | one AVB_INTERFACE: its authored gPTP port settings |
 | `avb_info` | the live GET_AVB_INFO answer for an interface |
+| `clock` | one CLOCK_DOMAIN: `domain`, `name`, `source` (the CLOCK_SOURCE index in force), and the sources it lists as `source_ids` and `source_names` |
 | `stream` | one STREAM_INPUT or STREAM_OUTPUT: `entity`, `dir`, `uid`, `name`, `format`, `kind`, `formats` |
 | `connection` | a listener input takes a talker output: `talker`, `t_uid`, `listener`, `l_uid` |
 | `unconnected` | a listener input takes nothing: `listener`, `l_uid` |
@@ -173,6 +174,7 @@ Browser to server:
 | `rename` | SET_NAME on the widget's descriptor; `""` restores the authored name |
 | `refresh` | replay every entity to this browser |
 | `open`, `close` | start or stop the widgets of one group of a large entity |
+| `set_clock` | SET_CLOCK_SOURCE: `entity`, `domain` and `source`, one of the domain's `source_ids` |
 | `connect`, `disconnect` | connect or disconnect a listener input (`talker`, `t_uid`, `listener`, `l_uid`, `req`) |
 
 A widget is named by entity, `control` and `d`: `d` is absent for a
@@ -181,6 +183,12 @@ CONTROL, `"sel"` for a SIGNAL_SELECTOR and `"mx"` for a MATRIX.
 A `connect` sends SET_STREAM_FORMAT to the listener first when its current
 format does not fit the talker's but one of its listed formats does, then
 CONNECT_RX. One request at a time per listener input.
+
+A `set_clock` is answered with a `clock` carrying the source in force. When
+the entity refuses, or does not answer, an `error` comes first and the
+`clock` has the source as it was. The bridge reads GET_CLOCK_SOURCE when it
+has registered for notifications and every five seconds after that, since
+some devices tell nobody of a change.
 
 ### HTTP endpoints
 

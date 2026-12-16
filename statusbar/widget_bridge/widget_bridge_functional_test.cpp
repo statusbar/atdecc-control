@@ -23,6 +23,7 @@
 #include <poll.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <format>
 #include <map>
@@ -84,8 +85,45 @@ auto configuration_descriptor_bytes(uint16_t controls = 8, uint16_t blocks = 1) 
     d.descriptor_counts[4].count = 1;
     d.descriptor_counts[5].descriptor_type = DESCRIPTOR_AVB_INTERFACE;
     d.descriptor_counts[5].count = 1;
-    d.descriptor_counts_count = 6;
-    auto const bytes = make_const_span(d).first(DescriptorConfiguration::LENGTH + (6 * sizeof(DescriptorCountEntry)));
+    d.descriptor_counts[6].descriptor_type = DESCRIPTOR_CLOCK_SOURCE;
+    d.descriptor_counts[6].count = 3;
+    d.descriptor_counts[7].descriptor_type = DESCRIPTOR_CLOCK_DOMAIN;
+    d.descriptor_counts[7].count = 1;
+    d.descriptor_counts_count = 8;
+    auto const bytes = make_const_span(d).first(DescriptorConfiguration::LENGTH + (8 * sizeof(DescriptorCountEntry)));
+    return {bytes.begin(), bytes.end()};
+}
+
+/// CLOCK_SOURCE 0 "Local", 1 "Input 1" and 2 "Input 2".
+auto clock_source_descriptor_bytes(uint16_t index) -> std::vector<uint8_t>
+{
+    DescriptorClockSource d{};
+    d.descriptor_index = index;
+    d.object_name.assign(index == 0 ? "Local" : index == 1 ? "Input 1" : "Input 2");
+    d.clock_source_type = index == 0 ? CLOCK_SOURCE_TYPE_INTERNAL : CLOCK_SOURCE_TYPE_INPUT_STREAM;
+    auto const bytes = make_const_span(d);
+    return {bytes.begin(), bytes.end()};
+}
+
+/// CLOCK_DOMAIN 0: lists the three sources, from 0 when it was read.
+auto clock_domain_descriptor_bytes() -> std::vector<uint8_t>
+{
+    DescriptorClockDomain d{};
+    d.object_name.assign("Media");
+    for (uint16_t i = 0; i < 3; ++i) {
+        (void)d.push_clock_source(i);  // three of 216
+    }
+    auto const bytes = make_const_span(d).first(d.wire_size());
+    return {bytes.begin(), bytes.end()};
+}
+
+/// The body of a SET or GET_CLOCK_SOURCE response of CLOCK_DOMAIN 0.
+auto clock_source_response(uint16_t source) -> std::vector<uint8_t>
+{
+    AemClockSourcePayload p{};
+    p.descriptor_type = DESCRIPTOR_CLOCK_DOMAIN;
+    p.clock_source_index = source;
+    auto const bytes = make_const_span(p);
     return {bytes.begin(), bytes.end()};
 }
 
@@ -417,8 +455,16 @@ class FakeService final : public ControllerService
     auto set_stream_format(Eui64 const&, uint16_t, uint16_t, uint64_t) -> bool override { return true; }
     auto start_streaming(Eui64 const&, uint16_t, uint16_t) -> bool override { return true; }
     auto stop_streaming(Eui64 const&, uint16_t, uint16_t) -> bool override { return true; }
-    auto set_clock_source(Eui64 const&, uint16_t, uint16_t, atdecc::AemCommandCompletion) -> bool override { return true; }
-    auto get_clock_source(Eui64 const&, uint16_t, atdecc::AemCommandCompletion) -> bool override { return true; }
+    auto set_clock_source(Eui64 const& target, uint16_t domain, uint16_t source, atdecc::AemCommandCompletion c) -> bool override
+    {
+        sent_.push_back({AEM_COMMAND_SET_CLOCK_SOURCE, target, {uint8_t(domain), uint8_t(source)}, std::move(c), false});
+        return true;
+    }
+    auto get_clock_source(Eui64 const& target, uint16_t domain, atdecc::AemCommandCompletion c) -> bool override
+    {
+        sent_.push_back({AEM_COMMAND_GET_CLOCK_SOURCE, target, {uint8_t(domain)}, std::move(c), false});
+        return true;
+    }
     auto set_signal_selector(
         Eui64 const& target,
         uint16_t desc_index,
@@ -524,6 +570,10 @@ class FakeService final : public ControllerService
                 descriptor = control_block_descriptor_bytes(index, first_block_base);
             } else if (type == DESCRIPTOR_AVB_INTERFACE && index == 0) {
                 descriptor = avb_interface_descriptor_bytes();
+            } else if (type == DESCRIPTOR_CLOCK_SOURCE && index < 3) {
+                descriptor = clock_source_descriptor_bytes(index);
+            } else if (type == DESCRIPTOR_CLOCK_DOMAIN && index == 0) {
+                descriptor = clock_domain_descriptor_bytes();
             } else {
                 ok = false;
             }
@@ -1375,6 +1425,113 @@ TEST(widget_bridge, avb_interface_detail_and_live_gptp_state)
     EXPECT_TRUE(replayed.has_value() && replayed->hex64_of("gm") == 0x0001F2FFFE006882ULL);
 }
 
+namespace {
+
+/// How many commands of @p code the fake device was sent.
+auto sent_count(Harness& h, uint16_t code) -> size_t
+{
+    return size_t(std::ranges::count(h.fake->sent(), code, &FakeService::Sent::command));
+}
+
+/// The source in force the last "clock" message of @p texts says; -1 for none.
+auto last_clock_source(std::vector<std::string> const& texts) -> double
+{
+    double source = -1.0;
+    for (auto const& t : texts) {
+        auto const msg = json_scan(t);
+        if (msg.has_value() && msg->string_of("op") == "clock") {
+            source = msg->number_of("source").value_or(-1.0);
+        }
+    }
+    return source;
+}
+
+}  // namespace
+
+// The clock domain comes with the entity, its source in force is read live,
+// a change from anyone reaches the browser, and a late browser gets it all.
+TEST(widget_bridge, the_clock_source_in_force_reaches_the_browser)
+{
+    Harness h;
+    WsClient client{h.addr()};
+    EXPECT_TRUE(upgrade(h, client));
+    h.fake->add_entity(DEVICE);
+    auto texts = collect(h, client, 20);
+    auto const clock = json_scan(find_op(texts, "clock"));
+    EXPECT_TRUE(clock.has_value());
+    if (clock.has_value()) {
+        EXPECT_TRUE(clock->hex64_of("entity") == DEVICE.to_uint64());
+        EXPECT_TRUE(clock->string_of("name") == "Media");
+        EXPECT_TRUE(clock->number_of("source") == 0.0);
+        auto const* const names = clock->array_of("source_names");
+        EXPECT_TRUE(names != nullptr && names->strings == (std::vector<std::string>{"Local", "Input 1", "Input 2"}));
+    }
+
+    // Read once registration is confirmed: the descriptor said 0, it is 1.
+    EXPECT_EQ(sent_count(h, AEM_COMMAND_GET_CLOCK_SOURCE), 0U);
+    EXPECT_TRUE(h.fake->complete(AEM_COMMAND_REGISTER_UNSOLICITED_NOTIFICATION, AEM_STATUS_SUCCESS, {}));
+    h.turns(2);
+    EXPECT_EQ(sent_count(h, AEM_COMMAND_GET_CLOCK_SOURCE), 1U);
+    EXPECT_TRUE(h.fake->complete(AEM_COMMAND_GET_CLOCK_SOURCE, AEM_STATUS_SUCCESS, clock_source_response(1)));
+    EXPECT_TRUE(last_clock_source(collect(h, client, 4)) == 1.0);
+
+    // Another controller changes it.
+    h.fake->sink().on_unsolicited(DEVICE, AEM_COMMAND_SET_CLOCK_SOURCE, AEM_STATUS_SUCCESS, clock_source_response(2));
+    EXPECT_TRUE(last_clock_source(collect(h, client, 4)) == 2.0);
+
+    // Read again in five seconds, for a device that tells nobody; an answer
+    // that says nothing new is not passed on.
+    h.now += 5'000'000'000;
+    h.turns(2);
+    EXPECT_EQ(sent_count(h, AEM_COMMAND_GET_CLOCK_SOURCE), 2U);
+    EXPECT_TRUE(h.fake->complete(AEM_COMMAND_GET_CLOCK_SOURCE, AEM_STATUS_SUCCESS, clock_source_response(2)));
+    EXPECT_TRUE(last_clock_source(collect(h, client, 4)) == -1.0);
+
+    WsClient late{h.addr()};
+    EXPECT_TRUE(upgrade(h, late));
+    EXPECT_TRUE(last_clock_source(collect(h, late, 20)) == 2.0);
+}
+
+// A browser picks a source: the entity is asked, and what it answers is shown.
+TEST(widget_bridge, a_browser_sets_the_clock_source)
+{
+    Harness h;
+    WsClient client{h.addr()};
+    EXPECT_TRUE(upgrade(h, client));
+    h.fake->add_entity(DEVICE);
+    (void)collect(h, client, 20);
+    auto const ask = [&](std::string const& domain, std::string const& source) {
+        client.send_text_frame(
+            R"({"op":"set_clock","entity":")" + std::format("0x{:016x}", DEVICE.to_uint64()) + R"(","domain":)" + domain +
+            R"(,"source":)" + source + "}");
+        return collect(h, client, 4);
+    };
+
+    (void)ask("0", "2");
+    EXPECT_EQ(sent_count(h, AEM_COMMAND_SET_CLOCK_SOURCE), 1U);
+    EXPECT_TRUE(h.fake->sent().back().payload == (std::vector<uint8_t>{0, 2}));
+    EXPECT_TRUE(h.fake->complete(AEM_COMMAND_SET_CLOCK_SOURCE, AEM_STATUS_SUCCESS, clock_source_response(2)));
+    EXPECT_TRUE(last_clock_source(collect(h, client, 4)) == 2.0);
+
+    // Picked again: nothing changes, and the browser still gets its answer.
+    (void)ask("0", "2");
+    EXPECT_TRUE(h.fake->complete(AEM_COMMAND_SET_CLOCK_SOURCE, AEM_STATUS_SUCCESS, clock_source_response(2)));
+    EXPECT_TRUE(last_clock_source(collect(h, client, 4)) == 2.0);
+
+    // Refused: an error, and the source still in force.
+    (void)ask("0", "1");
+    EXPECT_TRUE(h.fake->complete(AEM_COMMAND_SET_CLOCK_SOURCE, AEM_STATUS_NOT_SUPPORTED, clock_source_response(2)));
+    auto const refused = collect(h, client, 4);
+    EXPECT_FALSE(find_op(refused, "error", "clock source refused").empty());
+    EXPECT_TRUE(last_clock_source(refused) == 2.0);
+
+    // A source the domain does not list, half a source, no such domain: not sent.
+    for (auto const& [domain, source] : {std::pair{"0", "3"}, {"0", "0.5"}, {"1", "0"}, {"0", "65536"}}) {
+        EXPECT_FALSE(find_op(ask(domain, source), "error", "unknown clock").empty());
+    }
+    EXPECT_EQ(sent_count(h, AEM_COMMAND_SET_CLOCK_SOURCE), 3U);
+}
+
 TEST(widget_bridge, late_client_gets_replay_and_refresh)
 {
     Harness h;
@@ -1708,6 +1865,10 @@ auto synthetic_blob() -> std::vector<uint8_t>
     writer.add(0, DESCRIPTOR_SIGNAL_SELECTOR, 0, selector_descriptor_bytes());
     writer.add(0, DESCRIPTOR_MATRIX, 0, matrix_descriptor_bytes());
     writer.add(0, DESCRIPTOR_CONTROL_BLOCK, 0, control_block_descriptor_bytes());
+    for (uint16_t i = 0; i < 3; ++i) {
+        writer.add(0, DESCRIPTOR_CLOCK_SOURCE, i, clock_source_descriptor_bytes(i));
+    }
+    writer.add(0, DESCRIPTOR_CLOCK_DOMAIN, 0, clock_domain_descriptor_bytes());
     return writer.write();
 }
 
@@ -1810,6 +1971,14 @@ TEST(widget_bridge, offline_mode_serves_and_persists)
     texts = collect(h, client, 6);
     auto const sel = json_scan(find_op(texts, "value", "\"d\":\"sel\""));
     EXPECT_TRUE(sel.has_value() && sel->array_values.size() == 1 && sel->array_values[0] == 0.0);
+
+    // So does the clock source, and a later read still has it.
+    client.send_text_frame(R"({"op":"set_clock","entity":"0x70b3d5edc2000042","domain":0,"source":2})");
+    EXPECT_TRUE(last_clock_source(collect(h, client, 6)) == 2.0);
+    h.now += 5'000'000'000;
+    EXPECT_TRUE(last_clock_source(collect(h, client, 6)) == -1.0);  // read again: no change to tell of
+    client.send_text_frame(R"({"op":"refresh"})");
+    EXPECT_TRUE(last_clock_source(collect(h, client, 6)) == 2.0);
 
     // Rename: SET_NAME round-trips through the model and the updated
     // spec fans out — the sticker wins the display name.

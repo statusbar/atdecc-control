@@ -5,6 +5,7 @@ statusbar_add_module(
   NAME
   widget_bridge
   SOURCES
+  clock_domains.cpp
   connection_model.cpp
   galaxy_widget_labels.cpp
   offline_scenes.cpp
@@ -21,6 +22,7 @@ statusbar_add_module(
   statusbar::nanoavb
   statusbar::net
   TESTS
+  clock_domains_test.cpp
   connection_model_test.cpp
   galaxy_widget_labels_test.cpp
   widget_bridge_test.cpp

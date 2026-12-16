@@ -6,6 +6,7 @@
 #include "statusbar/atdecc/atdecc_aem_command.hpp"
 #include "statusbar/buffer/span_utils.hpp"
 
+#include <algorithm>
 #include <array>
 #include <utility>
 
@@ -193,6 +194,76 @@ auto OfflineControllerService::get_signal_selector(
     header.descriptor_type = DESCRIPTOR_SIGNAL_SELECTOR;
     header.descriptor_index = desc_index;
     queue_command(AEM_COMMAND_GET_SIGNAL_SELECTOR, make_const_span(header), std::move(completion));
+    return true;
+}
+
+auto OfflineControllerService::clock_domain(std::uint16_t const desc_index) -> std::optional<DescriptorClockDomain>
+{
+    std::array<std::uint8_t, MAX_RESPONSE> out{};
+    auto const n = model_->get_descriptor_for_wire(
+        DescriptorRef{.configuration_index = 0, .descriptor_type = DESCRIPTOR_CLOCK_DOMAIN, .descriptor_index = desc_index}, out);
+    if (n < DescriptorClockDomain::LENGTH) {
+        return std::nullopt;
+    }
+    DescriptorClockDomain d{};
+    span_load_padded(d, make_const_span(out).first(n));
+    return d;
+}
+
+auto OfflineControllerService::clock_source_in_force(std::uint16_t const desc_index) -> std::uint16_t
+{
+    if (auto const picked = clock_sources_.find(desc_index); picked != clock_sources_.end()) {
+        return picked->second;
+    }
+    auto const domain = clock_domain(desc_index);
+    return domain.has_value() ? domain->clock_source_index.get() : std::uint16_t{0};
+}
+
+void OfflineControllerService::queue_clock_source(
+    std::uint16_t const command, std::uint8_t const status, std::uint16_t const desc_index, atdecc::AemCommandCompletion completion)
+{
+    AemClockSourcePayload p{};
+    p.descriptor_type = DESCRIPTOR_CLOCK_DOMAIN;
+    p.descriptor_index = desc_index;
+    p.clock_source_index = clock_source_in_force(desc_index);
+    auto const bytes = make_const_span(p);
+    pending_.push_back(
+        {.command = command,
+         .sent_payload = {},
+         .response = {bytes.begin(), bytes.end()},
+         .status = status,
+         .completion = std::move(completion)});
+}
+
+auto OfflineControllerService::set_clock_source(
+    Eui64 const& target,
+    std::uint16_t const desc_index,
+    std::uint16_t const clock_source_index,
+    atdecc::AemCommandCompletion completion) -> bool
+{
+    if (!valid() || target != entity_.adpdu.entity_id) {
+        return false;
+    }
+    auto const domain = clock_domain(desc_index);
+    bool const listed = domain.has_value() &&
+        std::ranges::any_of(domain->used_clock_sources(),
+                            [clock_source_index](auto const& s) { return s.get() == clock_source_index; });
+    if (listed) {
+        clock_sources_[desc_index] = clock_source_index;
+    }
+    queue_clock_source(
+        AEM_COMMAND_SET_CLOCK_SOURCE, listed ? AEM_STATUS_SUCCESS : AEM_STATUS_BAD_ARGUMENTS, desc_index, std::move(completion));
+    return true;
+}
+
+auto OfflineControllerService::get_clock_source(
+    Eui64 const& target, std::uint16_t const desc_index, atdecc::AemCommandCompletion completion) -> bool
+{
+    if (!valid() || target != entity_.adpdu.entity_id) {
+        return false;
+    }
+    std::uint8_t const status = clock_domain(desc_index).has_value() ? AEM_STATUS_SUCCESS : AEM_STATUS_NO_SUCH_DESCRIPTOR;
+    queue_clock_source(AEM_COMMAND_GET_CLOCK_SOURCE, status, desc_index, std::move(completion));
     return true;
 }
 

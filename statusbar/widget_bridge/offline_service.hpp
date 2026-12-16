@@ -22,7 +22,9 @@
 
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace statusbar::widget_bridge {
@@ -68,11 +70,13 @@ class OfflineControllerService final : public atdecc_tools::ControllerService
     auto set_stream_format(ieee::Eui64 const&, std::uint16_t, std::uint16_t, std::uint64_t) -> bool override { return false; }
     auto start_streaming(ieee::Eui64 const&, std::uint16_t, std::uint16_t) -> bool override { return false; }
     auto stop_streaming(ieee::Eui64 const&, std::uint16_t, std::uint16_t) -> bool override { return false; }
-    auto set_clock_source(ieee::Eui64 const&, std::uint16_t, std::uint16_t, atdecc::AemCommandCompletion) -> bool override
-    {
-        return false;
-    }
-    auto get_clock_source(ieee::Eui64 const&, std::uint16_t, atdecc::AemCommandCompletion) -> bool override { return false; }
+    auto set_clock_source(
+        ieee::Eui64 const& target,
+        std::uint16_t desc_index,
+        std::uint16_t clock_source_index,
+        atdecc::AemCommandCompletion completion) -> bool override;
+    auto get_clock_source(ieee::Eui64 const& target, std::uint16_t desc_index, atdecc::AemCommandCompletion completion)
+        -> bool override;
     auto set_signal_selector(
         ieee::Eui64 const& target,
         std::uint16_t desc_index,
@@ -106,12 +110,22 @@ class OfflineControllerService final : public atdecc_tools::ControllerService
     /// Serve @p command against the model now; queue the outcome for tick().
     void queue_command(std::uint16_t command, std::span<std::uint8_t const> payload, atdecc::AemCommandCompletion completion);
 
+    /// The CLOCK_DOMAIN as the model has it; nullopt when there is none.
+    [[nodiscard]] auto clock_domain(std::uint16_t desc_index) -> std::optional<atdecc::aem::DescriptorClockDomain>;
+    /// The source picked, else the model's.
+    [[nodiscard]] auto clock_source_in_force(std::uint16_t desc_index) -> std::uint16_t;
+    /// The answer to a SET or GET_CLOCK_SOURCE: @p status and the source in force.
+    void queue_clock_source(
+        std::uint16_t command, std::uint8_t status, std::uint16_t desc_index, atdecc::AemCommandCompletion completion);
+
     std::vector<std::uint8_t> blob_;
     std::unique_ptr<nanoavb::DescriptorStorageHandler> handler_;
     std::unique_ptr<nanoavb::AemEntityModel> model_;
     atdecc::DiscoveredEntity entity_{};
     atdecc_tools::ControllerServiceSink sink_{};
     std::deque<Pending> pending_;
+    /// The sources picked, by CLOCK_DOMAIN; one not here has the model's.
+    std::map<std::uint16_t, std::uint16_t> clock_sources_;
     bool announced_ = false;
 };
 

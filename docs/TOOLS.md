@@ -277,6 +277,11 @@ AAF "up to" channel counts are read as such). One request at a time per
 listener input; disconnecting asks first, since nothing is acquired. A
 connection to a talker that has gone stays shown, as a Milan listener
 stays bound to it. `hello` carries `"connections": true`.
+Each entity's clock domains are shown as a "Clock source" row, above the
+gPTP panel: a select of the sources the domain lists, set to the one in
+force, or plain text when there is only one. A change made by another
+controller shows too. Picking a source sends SET_CLOCK_SOURCE at once;
+audio through the entity can break while it changes over.
 Each entity's AVB_INTERFACE descriptors are shown as a gPTP panel —
 the authored port identity plus the live GET_AVB_INFO state
 (grandmaster, AS-capable/gPTP/SRP/link flags, propagation delay, MSRP

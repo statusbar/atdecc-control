@@ -271,7 +271,7 @@ function handle(msg) {
       handleConnectionMsg(msg);
       break;
     case "entity":
-      entities.set(msg.entity, { info: msg, widgets: new Map(), interfaces: new Map() });
+      entities.set(msg.entity, { info: msg, widgets: new Map(), interfaces: new Map(), clocks: new Map() });
       break;
     case "interface": {
       // Static AVB_INTERFACE detail (descriptor); arrives right after
@@ -288,6 +288,17 @@ function handle(msg) {
       if (!iface) break;
       iface.live = msg;
       updateInterface(msg.entity, iface);
+      break;
+    }
+    case "clock": {
+      // One CLOCK_DOMAIN: its sources and the one in force. Sent again when
+      // that changes, whoever changed it, and after a refused change.
+      const e = entities.get(msg.entity);
+      if (!e) break;
+      e.clocks.set(msg.domain, msg);
+      const row = document.getElementById(clockDomId(msg.entity, msg));
+      if (row) row.replaceWith(buildClock(msg.entity, msg, e.clocks.size > 1));
+      else render();  // it comes once the entity is drawn
       break;
     }
     case "widget": {
@@ -351,7 +362,7 @@ function handle(msg) {
     }
     case "error":
       logEl.textContent = `error: ${msg.reason}` +
-        (msg.entity ? ` (entity ${msg.entity}, control ${msg.control ?? "?"})` : "");
+        (msg.entity ? ` (entity ${msg.entity}${msg.control === undefined ? "" : `, control ${msg.control}`})` : "");
       setTimeout(() => { logEl.textContent = ""; }, 4000);
       break;
   }
@@ -636,6 +647,15 @@ function render() {
         meta.appendChild(item);
       }
       card.appendChild(meta);
+    }
+
+    if (e.clocks.size) {
+      const list = document.createElement("div");
+      list.className = "ifaces";
+      for (const clock of [...e.clocks.values()].sort((a, b) => a.domain - b.domain)) {
+        list.appendChild(buildClock(id, clock, e.clocks.size > 1));
+      }
+      card.appendChild(list);
     }
 
     if (e.interfaces.size) {
@@ -968,6 +988,43 @@ function chip(text, state) {
   c.className = "chip" + (state ? ` ${state}` : "");
   c.textContent = text;
   return c;
+}
+
+function clockDomId(entity, clock) { return `clock|${entity}|${clock.domain}`; }
+
+/// One clock domain row: what the entity takes its media clock from, as a
+/// select over the sources the domain lists; as text when there is but one.
+/// The domain's own name is shown only where an entity has several.
+function buildClock(entity, clock, several) {
+  const row = document.createElement("div");
+  row.className = "iface";
+  row.id = clockDomId(entity, clock);
+  const name = document.createElement("label");
+  name.className = "ifacename";
+  name.textContent = several ? `Clock source, ${clock.name || `domain ${clock.domain}`}` : "Clock source";
+  row.appendChild(name);
+  const ids = clock.source_ids || [], names = clock.source_names || [];
+  const at = ids.indexOf(clock.source);
+  const current = at < 0 ? `source ${clock.source}` : names[at];
+  if (ids.length < 2 && at >= 0) {
+    const only = document.createElement("span");
+    only.className = "factval";
+    only.textContent = current;
+    row.appendChild(only);
+    return row;
+  }
+  const pick = document.createElement("select");
+  pick.id = `${row.id}|pick`;
+  name.htmlFor = pick.id;
+  if (at < 0) pick.appendChild(new Option(current, String(clock.source)));
+  ids.forEach((id, i) => pick.appendChild(new Option(names[i], String(id))));
+  pick.value = String(clock.source);
+  pick.onchange = () => {
+    pick.disabled = true;  // until the entity says which source is in force
+    send({ op: "set_clock", entity, domain: clock.domain, source: Number(pick.value) });
+  };
+  row.appendChild(pick);
+  return row;
 }
 
 /// One AVB interface row: the descriptor's gPTP configuration (priorities,

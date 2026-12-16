@@ -32,6 +32,7 @@
 #include "statusbar/atdecc_tools/atdecc_controller_simple.hpp"
 #include "statusbar/http/http_server.hpp"
 #include "statusbar/http/http_static.hpp"
+#include "statusbar/widget_bridge/clock_domains.hpp"
 #include "statusbar/widget_bridge/connection_model.hpp"
 #include "statusbar/widget_bridge/widget_controls.hpp"
 #include "statusbar/widget_bridge/widget_json.hpp"
@@ -166,6 +167,8 @@ struct EntityWidgets
 
     std::vector<WidgetSpec> widgets;        ///< controls sorted first, then selectors
     std::vector<InterfaceInfo> interfaces;  ///< AVB_INTERFACEs, by descriptor index
+    std::vector<ClockDomainInfo> clocks;    ///< CLOCK_DOMAINs, by descriptor index
+    std::int64_t clocks_polled_ns = 0;      ///< the last GET_CLOCK_SOURCE; 0 before the first
 
     /// The live-value sweep (docs/history/PLAN.md §12.2): crawled CONTROL descriptors
     /// carry authored currents, not runtime state, so after unsolicited
@@ -354,6 +357,31 @@ class WidgetBridge : public http::WsEndpoint
     /// so the crawl's copy can predate them.
     void request_interface_descriptor(ieee::Eui64 const& entity_id, InterfaceInfo const& iface, std::int64_t now_ns);
     void handle_interface_descriptor_response(ieee::Eui64 const& entity_id, std::span<std::uint8_t const> response);
+
+    // -- clock domains: the sources from the crawl, the one in force live --
+    /// The clock domains of an entity just built, and the clients told.
+    void build_clocks(ieee::Eui64 const& entity_id);
+    void broadcast_clocks(ieee::Eui64 const& entity_id, EntityWidgets const& entity);
+    /// GET_CLOCK_SOURCE of every clock domain of the entity.
+    void request_clock_sources(ieee::Eui64 const& entity_id, EntityWidgets& entity, std::int64_t now_ns);
+    /// What is read again every AVB_INFO_POLL_NS, for the devices that tell
+    /// nobody of a change: the gPTP state and the clock sources.
+    void pump_live_state(std::int64_t now_ns);
+    /// What an event says of a clock source.
+    void follow_clock_sources(atdecc_tools::ControllerEvent const& event, std::int64_t now_ns);
+    void handle_clock_command_completed(atdecc_tools::CommandCompletedEvent const& completed, std::int64_t now_ns);
+    void handle_set_clock_completed(atdecc_tools::CommandCompletedEvent const& completed, EntityWidgets const& entity);
+    /// The source in force as the entity states it; the clients are told
+    /// when it changed, and always when @p confirm (their own SET).
+    void take_clock_source(ieee::Eui64 const& entity_id, std::span<std::uint8_t const> response, bool confirm);
+    /// The clock domain of index @p domain, a number as a message has it;
+    /// nullptr for none.
+    [[nodiscard]] auto find_clock(ieee::Eui64 const& entity_id, double domain) -> ClockDomainInfo*;
+    /// The SET_CLOCK_SOURCE a "set_clock" asks for; nullopt when it names no
+    /// such domain or a source the domain does not list.
+    [[nodiscard]] auto clock_request(JsonMessage const& msg) -> std::optional<atdecc_tools::ControllerAction>;
+    /// A client's "set_clock"; false for any other op.
+    auto handle_clock_op(std::size_t slot, JsonMessage const& msg) -> bool;
 
     // -- a control the entity says it does not know (the u bit, 7.3.6.1) --
     // The bit is in the CONTROL descriptor alone: no command carries it and

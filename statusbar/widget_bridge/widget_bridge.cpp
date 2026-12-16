@@ -108,7 +108,7 @@ void WidgetBridge::pump(std::int64_t now_ns)
     }
     reconcile_entities(now_ns);
     pump_control_sweeps(now_ns);
-    pump_avb_info(now_ns);
+    pump_live_state(now_ns);
     pump_connections();
     flush_outboxes();
 }
@@ -253,6 +253,7 @@ void WidgetBridge::handle_event(ControllerEvent const& event, std::int64_t now_n
 {
     route_event(event, now_ns);
     follow_control_knowledge(event, now_ns);
+    follow_clock_sources(event, now_ns);
 }
 
 void WidgetBridge::follow_control_knowledge(ControllerEvent const& event, std::int64_t const now_ns)
@@ -735,6 +736,7 @@ auto WidgetBridge::try_build_entity(Eui64 const& entity_id, std::int64_t now_ns)
         return false;
     }
     crawl_waits_.erase(entity_id);
+    build_clocks(entity_id);
     return true;
 }
 
@@ -1236,7 +1238,7 @@ void WidgetBridge::on_ws_message(std::size_t slot, std::span<std::uint8_t const>
     auto const msg = json_scan(std::string_view{reinterpret_cast<char const*>(payload.data()), payload.size()});
     if (!msg.has_value()) {
         send_to(slot, message_error("malformed message", Eui64{}, -1));
-    } else if (!handle_connection_op(slot, *msg)) {
+    } else if (!handle_connection_op(slot, *msg) && !handle_clock_op(slot, *msg)) {
         handle_widget_op(slot, *msg);
     }
     flush_outboxes();
@@ -1568,6 +1570,9 @@ void WidgetBridge::replay_entities_to(std::size_t slot)
                 send_to(slot, message_avb_info(entity, iface));
             }
         }
+        for (auto const& clock : entity.clocks) {
+            send_to(slot, message_clock(id, clock));
+        }
         if (entity.jumbo()) {
             if (auto client = clients_.find(slot); client != clients_.end()) {
                 client->second.open_groups.erase(entity.entity_id.to_uint64());
@@ -1791,6 +1796,143 @@ void WidgetBridge::handle_avb_info_response(Eui64 const& entity_id, std::span<st
     if (changed) {
         broadcast(message_avb_info(entity, iface));
     }
+}
+
+//
+// Clock domains
+//
+
+void WidgetBridge::build_clocks(Eui64 const& entity_id)
+{
+    auto const it = entities_.find(entity_id);
+    if (it == entities_.end()) {
+        return;
+    }
+    it->second.clocks = clock_domains_of(ctrl_.cached_descriptors(entity_id));
+    broadcast_clocks(entity_id, it->second);
+}
+
+void WidgetBridge::broadcast_clocks(Eui64 const& entity_id, EntityWidgets const& entity)
+{
+    for (auto const& clock : entity.clocks) {
+        broadcast(message_clock(entity_id, clock));
+    }
+}
+
+void WidgetBridge::request_clock_sources(Eui64 const& entity_id, EntityWidgets& entity, std::int64_t const now_ns)
+{
+    for (auto const& clock : entity.clocks) {
+        ControllerAction action{};
+        action.kind = ControllerActionKind::GetClockSource;
+        action.request.talker_entity_id = entity_id;
+        action.request.desc_index = clock.index;
+        ctrl_.dispatch(action, now_ns);
+    }
+    entity.clocks_polled_ns = now_ns;
+}
+
+void WidgetBridge::pump_live_state(std::int64_t const now_ns)
+{
+    pump_avb_info(now_ns);
+    for (auto& [entity_id, entity] : entities_) {
+        if (entity.clocks_polled_ns != 0 && now_ns - entity.clocks_polled_ns >= AVB_INFO_POLL_NS) {
+            request_clock_sources(entity_id, entity, now_ns);
+        }
+    }
+}
+
+void WidgetBridge::follow_clock_sources(ControllerEvent const& event, std::int64_t const now_ns)
+{
+    if (auto const* completed = std::get_if<CommandCompletedEvent>(&event)) {
+        handle_clock_command_completed(*completed, now_ns);
+    }
+    if (auto const* unsolicited = std::get_if<UnsolicitedEvent>(&event)) {
+        if (unsolicited->command_type == AEM_COMMAND_SET_CLOCK_SOURCE && unsolicited->aem_status == AEM_STATUS_SUCCESS) {
+            take_clock_source(unsolicited->entity_id, unsolicited->response, false);
+        }
+    }
+}
+
+void WidgetBridge::handle_clock_command_completed(CommandCompletedEvent const& completed, std::int64_t const now_ns)
+{
+    auto const it = entities_.find(completed.entity_id);
+    if (it == entities_.end()) {
+        return;
+    }
+    if (completed.command_type == AEM_COMMAND_REGISTER_UNSOLICITED_NOTIFICATION && completed.ok()) {
+        // The descriptor has the source of when it was read: read the one
+        // in force, now that every later change is told of.
+        request_clock_sources(it->first, it->second, now_ns);
+    }
+    if (completed.command_type == AEM_COMMAND_GET_CLOCK_SOURCE && completed.ok()) {
+        take_clock_source(completed.entity_id, completed.response, false);
+    }
+    if (completed.command_type == AEM_COMMAND_SET_CLOCK_SOURCE) {
+        handle_set_clock_completed(completed, it->second);
+    }
+}
+
+void WidgetBridge::handle_set_clock_completed(CommandCompletedEvent const& completed, EntityWidgets const& entity)
+{
+    if (completed.ok()) {
+        take_clock_source(completed.entity_id, completed.response, true);
+        return;
+    }
+    bool const refused = completed.delivery == atdecc::AemCommandDelivery::Responded;
+    broadcast(message_error(refused ? "clock source refused" : "clock source: no answer", completed.entity_id, -1));
+    // The browser shows the source it asked for: say which one is in force.
+    broadcast_clocks(completed.entity_id, entity);
+}
+
+void WidgetBridge::take_clock_source(Eui64 const& entity_id, std::span<std::uint8_t const> const response, bool const confirm)
+{
+    auto const report = parse_clock_source(response);
+    auto* const clock = report.has_value() ? find_clock(entity_id, report->domain) : nullptr;
+    if (clock == nullptr) {
+        return;
+    }
+    bool const changed = std::exchange(clock->current, report->source) != report->source;
+    if (changed || confirm) {
+        broadcast(message_clock(entity_id, *clock));
+    }
+}
+
+auto WidgetBridge::find_clock(Eui64 const& entity_id, double const domain) -> ClockDomainInfo*
+{
+    auto const entity = entities_.find(entity_id);
+    if (entity == entities_.end()) {
+        return nullptr;
+    }
+    auto& clocks = entity->second.clocks;
+    auto const it = std::ranges::find(clocks, domain, [](ClockDomainInfo const& c) { return double(c.index); });
+    return it == clocks.end() ? nullptr : &*it;
+}
+
+auto WidgetBridge::clock_request(JsonMessage const& msg) -> std::optional<ControllerAction>
+{
+    auto const entity = Eui64{}.from_uint64(msg.hex64_of("entity").value_or(0));
+    auto const source = msg.number_of("source").value_or(-1.0);
+    // Compared as the numbers they came as, so half a source is no source.
+    auto const* const clock = find_clock(entity, msg.number_of("domain").value_or(-1.0));
+    if (clock == nullptr || !std::ranges::contains(clock->sources, source, [](auto const& s) { return double(s.index); })) {
+        return std::nullopt;
+    }
+    return ControllerAction{
+        .kind = ControllerActionKind::SetClockSource,
+        .request = {.talker_entity_id = entity, .desc_index = clock->index, .clock_source_index = std::uint16_t(source)}};
+}
+
+auto WidgetBridge::handle_clock_op(std::size_t const slot, JsonMessage const& msg) -> bool
+{
+    if (msg.string_of("op").value_or("") != "set_clock") {
+        return false;
+    }
+    if (auto const action = clock_request(msg); action.has_value()) {
+        ctrl_.dispatch(*action, 0);
+    } else {
+        send_to(slot, message_error("unknown clock domain or source", Eui64{}, -1));
+    }
+    return true;
 }
 
 auto WidgetBridge::message_interface(EntityWidgets const& e, InterfaceInfo const& iface) -> std::string
