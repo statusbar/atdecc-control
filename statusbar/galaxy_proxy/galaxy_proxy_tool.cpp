@@ -46,7 +46,7 @@ std::uint64_t now_ns()
 /// proxy for the same device, or a low-24-bit derivation collision with
 /// an unrelated entity) refuses the launch.
 bool entity_id_in_use(std::string const& interface_name, std::uint64_t id_bits)
-{
+{  // NOLINT(statusbar-block-statements) one preflight in order: the socket, a controller on it, the discover, the wait
     using namespace statusbar::atdecc;
     ieee::Eui64 const id{
         std::uint8_t(id_bits >> 56),
@@ -71,8 +71,9 @@ bool entity_id_in_use(std::string const& interface_name, std::uint64_t id_bits)
         return context.send(&dest, packet).has_value();
     };
     controller.set_callbacks(std::move(callbacks));
-    controller.start();
-    controller.discover(id);
+    // A tool's start is the edge: it reads the clock and tells the controller.
+    controller.start(sm::Clock::now());
+    controller.discover(id, sm::Clock::now());
 
     std::array<std::uint8_t, 2048> buf{};
     auto const deadline = now_ns() + 2'500'000'000ull;

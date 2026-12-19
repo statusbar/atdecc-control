@@ -110,8 +110,9 @@ class Crawler : public net::Pollable
         // the socket opened, and main() reads it before the crawler is run.
         (void)context_.open(interface_name, avtp::AVTP_ETHERTYPE, &ATDECC_MULTICAST_MAC);
         controller_.set_callbacks(controller_callbacks());
-        controller_.start();
-        controller_.discover(target_);
+        // A tool's start is the edge: it reads the clock and tells the controller.
+        controller_.start(sm::Clock::now());
+        controller_.discover(target_, sm::Clock::now());
     }
 
     [[nodiscard]] bool valid() const noexcept { return context_.fd() >= 0; }
@@ -155,7 +156,7 @@ class Crawler : public net::Pollable
         }
         while (outstanding_ < MAX_INFLIGHT && !queue_.empty()) {
             auto [type, index] = queue_.front();
-            if (!controller_.read_descriptor(target_, type, index)) {
+            if (!controller_.read_descriptor(target_, type, index, sm::TimePoint{std::chrono::nanoseconds{now_ns}})) {
                 break;  // controller busy; retry next tick
             }
             queue_.pop_front();
