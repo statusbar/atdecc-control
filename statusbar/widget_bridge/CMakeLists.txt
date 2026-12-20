@@ -61,3 +61,21 @@ if(NOT STATUSBAR_AGGREGATE_BUILD)
       ${CMAKE_INSTALL_DATADIR}/statusbar-atdecc-control/widget-bridge-site
     COMPONENT runtime)
 endif()
+
+# On a Mac the bridge runs as a launchd agent of the user logged in;
+# statusbar-widget-bridge-agent installs and removes it.
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT STATUSBAR_AGGREGATE_BUILD)
+  install(
+    PROGRAMS
+      ${CMAKE_CURRENT_LIST_DIR}/../../packaging/macos/statusbar-widget-bridge-agent
+    DESTINATION ${CMAKE_INSTALL_BINDIR}
+    COMPONENT runtime)
+endif()
+
+# The agent script against a scratch LaunchAgents directory and a stand-in
+# launchctl. It needs no launchd, so it runs on every system.
+add_test(
+  NAME statusbar/widget_bridge/bridge_agent
+  COMMAND
+    sh "${CMAKE_CURRENT_LIST_DIR}/../../packaging/test/bridge_agent_test.sh"
+    "${CMAKE_CURRENT_LIST_DIR}/../..")

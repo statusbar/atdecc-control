@@ -217,7 +217,8 @@ The web control surface: runs a statusbar ATDECC controller on
 CONTROL, SIGNAL_SELECTOR, and MATRIX descriptors as live widgets. The
 design and the WS messages are in [DESIGN.md](DESIGN.md#the-web-ui-widget_bridge).
 The statusbar Pi 5 image runs it as `statusbar-widget-bridge.service`
-on port 80 (see OPERATIONS.md).
+on port 80, and on a Mac `statusbar-widget-bridge-agent` runs it as a
+launchd agent (see OPERATIONS.md for both).
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -349,6 +350,40 @@ them), so the whole loop works without curl. Author a scene offline
 in the web UI, capture it, and recall it onto the live device later
 with `statusbar-galaxy-scene --recall`.
 
+
+## statusbar-widget-bridge-agent (macOS)
+
+    statusbar-widget-bridge-agent install <interface> [bridge options]
+    statusbar-widget-bridge-agent uninstall
+    statusbar-widget-bridge-agent status
+    statusbar-widget-bridge-agent print <interface> [bridge options]
+
+Runs `statusbar-widget-bridge` as a launchd agent of the user who is
+logged in, so the web control surface starts at login and is started
+again if it stops. It is installed on a Mac only.
+
+| Command | What it does |
+|---|---|
+| `install <interface> [options]` | writes `~/Library/LaunchAgents/com.statusbar.widget-bridge.plist` and loads it; an agent already installed is stopped and replaced |
+| `uninstall` | stops the agent and removes the file |
+| `status` | says whether the file is installed and whether launchd has it loaded |
+| `print <interface> [options]` | writes the property list to standard output and changes nothing |
+
+The options after the interface are the bridge's own and are passed to
+it as given. When none of them is `--listen`, the agent adds
+`--listen loopback`. The bridge's output goes to
+`~/Library/Logs/statusbar-widget-bridge.log`. launchd waits 10 seconds
+before it starts a bridge that stopped, so a bridge that cannot start
+(an interface that is not there, a port in use) writes one error to the
+log every 10 seconds until the agent is uninstalled or the cause is
+gone.
+
+To move the bridge to another interface or change an option, run
+`install` again; the page in the browser then needs a reload. launchd
+answers a stop before the agent is gone, so `install` and `uninstall`
+wait, up to 10 seconds, until it is. The steps for a Mac, and what to
+look at when the page does not come up, are in
+[OPERATIONS.md](OPERATIONS.md#widget-bridge-on-a-mac).
 
 ## Bench tools (`controlplane`)
 

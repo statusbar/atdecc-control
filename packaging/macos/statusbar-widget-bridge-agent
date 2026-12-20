@@ -1,0 +1,172 @@
+#!/bin/sh
+# statusbar-widget-bridge-agent: run statusbar-widget-bridge as a launchd agent
+# of the user who is logged in on a Mac, so the web control surface is up from
+# login and restarted if it stops.
+#
+#   statusbar-widget-bridge-agent install <interface> [bridge options]
+#   statusbar-widget-bridge-agent uninstall
+#   statusbar-widget-bridge-agent status
+#   statusbar-widget-bridge-agent print <interface> [bridge options]
+#
+# `install` writes ~/Library/LaunchAgents/com.statusbar.widget-bridge.plist and
+# loads it; an agent already installed is replaced. The bridge options are
+# those of statusbar-widget-bridge and are passed to it as given. Without a
+# --listen the agent adds `--listen loopback`, so only this computer reaches
+# the bridge: it has no authentication. The bridge's output goes to
+# ~/Library/Logs/statusbar-widget-bridge.log. `uninstall` stops the agent and
+# removes the file. `print` writes the agent's property list to standard
+# output and changes nothing.
+#
+# Environment, for tests: STATUSBAR_WIDGET_BRIDGE (statusbar-widget-bridge
+# beside this program), STATUSBAR_LAUNCH_AGENTS_DIR (~/Library/LaunchAgents),
+# STATUSBAR_LOG_DIR (~/Library/Logs), LAUNCHCTL (launchctl), STATUSBAR_UID
+# (id -u), STATUSBAR_AGENT_STOP_TRIES (50 looks, 0.2 s apart, for a stopped
+# agent to be gone).
+set -eu
+
+LABEL=com.statusbar.widget-bridge
+here=$(cd "$(dirname "$0")" && pwd)
+BRIDGE="${STATUSBAR_WIDGET_BRIDGE:-$here/statusbar-widget-bridge}"
+AGENTS="${STATUSBAR_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
+LOGS="${STATUSBAR_LOG_DIR:-$HOME/Library/Logs}"
+LAUNCHCTL="${LAUNCHCTL:-launchctl}"
+USER_ID="${STATUSBAR_UID:-$(id -u)}"
+STOP_TRIES="${STATUSBAR_AGENT_STOP_TRIES:-50}"
+PLIST="$AGENTS/$LABEL.plist"
+DOMAIN="gui/$USER_ID"
+
+die() {
+    echo "statusbar-widget-bridge-agent: $*" >&2
+    exit 1
+}
+
+usage() {
+    sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//' >&2
+    exit 2
+}
+
+# The text of $1 as the content of an XML element.
+xml_text() {
+    printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+}
+
+# One <string> element of the program's arguments.
+argument() {
+    printf '        <string>%s</string>\n' "$(xml_text "$1")"
+}
+
+# Whether the bridge options "$@" name the address listened on.
+names_listen() {
+    for option in "$@"; do
+        [ "$option" = "--listen" ] && return 0
+    done
+    return 1
+}
+
+check_interface() {
+    case "$1" in
+        '' | -* | *[!A-Za-z0-9_.-]*) die "'$1' is not an interface name" ;;
+    esac
+}
+
+# The agent's property list for <interface> [bridge options].
+plist() {
+    interface=$1
+    shift
+    cat <<XML
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>$LABEL</string>
+    <key>ProgramArguments</key>
+    <array>
+$(argument "$BRIDGE")
+$(argument "$interface")
+$(names_listen "$@" || { argument --listen; argument loopback; })
+$(for option in "$@"; do argument "$option"; done)
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>StandardOutPath</key>
+    <string>$(xml_text "$LOGS/statusbar-widget-bridge.log")</string>
+    <key>StandardErrorPath</key>
+    <string>$(xml_text "$LOGS/statusbar-widget-bridge.log")</string>
+</dict>
+</plist>
+XML
+}
+
+loaded() {
+    "$LAUNCHCTL" print "$DOMAIN/$LABEL" > /dev/null 2>&1
+}
+
+# Stops the agent if it is loaded; an agent that is not loaded is no error.
+# launchd answers before the agent is gone and refuses to load the label again
+# until it is, so this waits, up to 10 seconds, for launchd to let go of it.
+unload() {
+    "$LAUNCHCTL" bootout "$DOMAIN/$LABEL" 2> /dev/null || true
+    tries=$STOP_TRIES
+    while loaded; do
+        tries=$((tries - 1))
+        [ "$tries" -gt 0 ] || die "the agent did not stop"
+        sleep 0.2
+    done
+}
+
+install_agent() {
+    [ -x "$BRIDGE" ] || die "$BRIDGE is not installed"
+    mkdir -p "$AGENTS" "$LOGS"
+    unload
+    plist "$@" > "$PLIST.new"
+    mv "$PLIST.new" "$PLIST"
+    "$LAUNCHCTL" bootstrap "$DOMAIN" "$PLIST" || die "launchctl could not load $PLIST"
+    echo "installed $PLIST"
+    echo "log: $LOGS/statusbar-widget-bridge.log"
+}
+
+uninstall_agent() {
+    unload
+    rm -f "$PLIST"
+    echo "removed $PLIST"
+}
+
+status() {
+    [ -f "$PLIST" ] || {
+        echo "not installed"
+        return 0
+    }
+    echo "installed: $PLIST"
+    if loaded; then
+        echo "loaded"
+    else
+        echo "not loaded"
+    fi
+}
+
+[ $# -ge 1 ] || usage
+command=$1
+shift
+case "$command" in
+    install | print)
+        [ $# -ge 1 ] || usage
+        check_interface "$1"
+        if [ "$command" = install ]; then install_agent "$@"; else plist "$@"; fi
+        ;;
+    uninstall)
+        [ $# -eq 0 ] || usage
+        uninstall_agent
+        ;;
+    status)
+        [ $# -eq 0 ] || usage
+        status
+        ;;
+    *) usage ;;
+esac

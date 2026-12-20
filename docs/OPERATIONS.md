@@ -253,6 +253,108 @@ change device state. Keep it on an isolated control network. To reach
 it from elsewhere, tunnel in with `ssh -N -L 8080:localhost:80 <pi>`
 and open `http://localhost:8080/`.
 
+## Widget bridge on a Mac
+
+The bridge builds and runs on macOS, where its default backend is the
+system's AVB framework. That backend needs no extra permission.
+`--backend raw` runs statusbar's own controller on a BPF device, which
+an account can open only if it may read and write `/dev/bpf*`.
+
+### Build and install
+
+Build core, crypto, audio and avb with their own `local-build.sh`, then
+this repository, naming the prefix it will be installed to:
+
+```sh
+./local-build.sh -DCMAKE_INSTALL_PREFIX=$HOME/statusbar
+cmake --install build --component runtime
+```
+
+That puts `statusbar-widget-bridge` and `statusbar-widget-bridge-agent`
+in `$HOME/statusbar/bin` and the reference site under
+`$HOME/statusbar/share`. The prefix has to be given when the build is
+configured: the bridge serves its site from that path when no
+`--manifest` is named. Without the option the prefix is `/usr/local`,
+and the install step needs `sudo`.
+
+### Try it in a terminal
+
+Name the Ethernet interface that is on the AVB network
+(`networksetup -listallhardwareports` lists them):
+
+```sh
+$HOME/statusbar/bin/statusbar-widget-bridge en7 --listen loopback
+```
+
+It answers with where it serves:
+
+    Serving 2 static route(s) from .../widget-bridge-site/manifest.toml
+    widget bridge on en7: http://127.0.0.1:8080/  ws://127.0.0.1:8080/ws
+
+Open `http://127.0.0.1:8080/`. Ctrl-C stops the bridge.
+`--listen loopback` keeps it off the computer's other networks: it has
+no authentication, and without the option it listens on every address,
+Wi-Fi included.
+
+### Run it from login
+
+```sh
+statusbar-widget-bridge-agent install en7          # loopback, port 8080
+statusbar-widget-bridge-agent status
+tail -f ~/Library/Logs/statusbar-widget-bridge.log
+statusbar-widget-bridge-agent uninstall
+```
+
+`install` loads the bridge as a launchd agent of the user who ran it.
+It starts at each login of that user, is started again if it stops, and
+runs only while they are logged in. `install` takes the bridge's options
+after the interface, for example `--port 8089`.
+
+To move the bridge to another interface, or to change an option, run
+`install` again with the new arguments. The running agent is stopped and
+replaced, and there is no need to uninstall first. Then reload the page
+in the browser: its WebSocket ended with the old bridge.
+
+### When the page does not come up
+
+Look at the last lines of the log first. A bridge that is up ends with
+its `widget bridge on <interface>: ...` line.
+
+- **An error repeated every 10 seconds.** The bridge cannot start and
+  launchd keeps trying. The usual causes are an interface name that does
+  not exist or is no Ethernet interface, a port another program holds
+  (the bridge in a terminal, for one), and a `--listen` address the
+  computer does not have. The error names which.
+- **A port below 1024 with `--listen loopback`.** macOS lets an
+  ordinary account bind a low port on every address but not on one
+  address, so `--port 80 --listen loopback` is refused. Use a port from
+  1024 up.
+- **The log ends with `widget bridge stopped` and `status` says
+  `not loaded`.** launchd does not have the agent. Run `install` again.
+- **The page loads but lists no entities.** The bridge is on an
+  interface with no entity on it. Check the interface name on the
+  bridge's start line, and that the link is up.
+- **The page is a 404.** The bridge found no site. Its first line then
+  reads `No site: only /ws is served`: the build was configured with
+  another prefix than the one it was installed to. Name the site with
+  `--manifest <prefix>/share/statusbar-atdecc-control/widget-bridge-site/manifest.toml`.
+
+### What was checked
+
+Checked 2026-12-20 on macOS 27, on two Ethernet interfaces, each with a
+direct cable to a statusbar entity, with both backends:
+
+- each entity was discovered and its widgets listed, and the page was
+  opened in a browser on the same computer;
+- bound to loopback, the page was refused on the computer's LAN address
+  and on `[::1]`;
+- the agent was loaded, served the page, was started again by launchd
+  after its process was stopped, was replaced by a second `install` on
+  another interface, and left nothing loaded after `uninstall`.
+
+Not checked: changing a control or connecting streams from the page on
+a Mac.
+
 Live-verified 2026-08-30/31: discovers the Q1 (4 controls), the proxy
 (1033 widgets — names, folded ranges/units, and symbols all correct,
 e.g. `Input 1 Gain` −90..+10 dB step 0.1 as `cfg0/au0/cb0/ctl:gain/0`)

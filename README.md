@@ -7,7 +7,8 @@ libraries.
   its controls, selectors, matrices, gPTP state and stream connections in
   a browser, over IPv4 and IPv6. It can connect and disconnect streams.
   The statusbar Pi 5 image installs it as `statusbar-widget-bridge.service`
-  and serves the UI on port 80.
+  and serves the UI on port 80. On a Mac, `statusbar-widget-bridge-agent`
+  runs it as a launchd agent, bound to loopback.
 - Device proxies present a non-AVB DSP device's control points as 1722.1
   descriptors. The `controlplane` data model under them has no AVB
   dependency.
