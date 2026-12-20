@@ -138,8 +138,9 @@ input takes, learned from any controller's ACMP traffic and from its own
 GET_RX_STATE probes. SETs are checked against the widget spec, and the
 value shown is the one the device confirms.
 
-The server binds every IPv6 and IPv4 address when the host allows an IPv6
-socket to take IPv4 too, and 0.0.0.0 otherwise.
+By default the server binds every IPv6 and IPv4 address when the host
+allows an IPv6 socket to take IPv4 too, and 0.0.0.0 otherwise. `--listen`
+names one address instead: `loopback`, or a numeric address.
 
 ### WebSocket messages
 
@@ -193,6 +194,8 @@ some devices tell nobody of a change.
 ### HTTP endpoints
 
 - `/ws`, the WebSocket above;
-- the static site from `--manifest` (the reference app at `/`);
+- the static site from `--manifest`, or the installed reference site
+  when the option is not given (the reference app at `/`); none with
+  `--no-site`;
 - with `--offline-galaxy` only, `GET /scene/capture` and
   `POST /scene/recall`.

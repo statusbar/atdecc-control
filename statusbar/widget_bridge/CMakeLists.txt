@@ -11,6 +11,7 @@ statusbar_add_module(
   offline_scenes.cpp
   offline_service.cpp
   widget_bridge.cpp
+  widget_bridge_options.cpp
   widget_controls.cpp
   widget_json.cpp
   DEPS
@@ -25,6 +26,7 @@ statusbar_add_module(
   clock_domains_test.cpp
   connection_model_test.cpp
   galaxy_widget_labels_test.cpp
+  widget_bridge_options_test.cpp
   widget_bridge_test.cpp
   widget_json_test.cpp
   FUNCTIONAL_TESTS
@@ -36,6 +38,15 @@ add_executable(widget_bridge_tool
 target_link_libraries(widget_bridge_tool PRIVATE statusbar)
 set_target_properties(widget_bridge_tool PROPERTIES OUTPUT_NAME
                                                     statusbar-widget-bridge)
+# Where the reference web app is installed: the tool serves it when no
+# --manifest is given.
+set(STATUSBAR_WIDGET_BRIDGE_SITE_DIR
+    ${CMAKE_INSTALL_FULL_DATADIR}/statusbar-atdecc-control/widget-bridge-site)
+target_compile_definitions(
+  widget_bridge_tool
+  PRIVATE
+    STATUSBAR_WIDGET_BRIDGE_SITE_MANIFEST="${STATUSBAR_WIDGET_BRIDGE_SITE_DIR}/manifest.toml"
+)
 set_property(GLOBAL APPEND PROPERTY STATUSBAR_INSTALL_TARGETS
                                     widget_bridge_tool)
 

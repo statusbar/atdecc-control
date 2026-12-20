@@ -205,9 +205,9 @@ the same fingerprint-keyed directory.
 
 ## statusbar-widget-bridge (`widget_bridge`)
 
-    statusbar-widget-bridge <interface> [--port n] [--manifest path]
-        [--backend raw|avb] [--controller-id 0x...]
-    statusbar-widget-bridge --offline <blob.aem> [--port n] [--manifest path]
+    statusbar-widget-bridge <interface> [--port n] [--listen any|loopback|<address>]
+        [--manifest path | --no-site] [--backend raw|avb] [--controller-id 0x...]
+    statusbar-widget-bridge --offline <blob.aem> [--port n] [--listen ...] [--manifest path]
     statusbar-widget-bridge --offline-store <dir> <fingerprint> [...]
     statusbar-widget-bridge --offline-galaxy [GX-408|GX-816|GX-816-AES3] [...]
 
@@ -222,27 +222,50 @@ on port 80 (see OPERATIONS.md).
 | Option | Default | Meaning |
 |---|---|---|
 | `<interface>` | — | network interface for the ATDECC control plane; not given in offline mode |
-| `--port n` | `8080` | HTTP and WebSocket port |
-| `--manifest path` | none | static site manifest; without it only `/ws` is served |
+| `--port n` | `8080` | HTTP and WebSocket port, 1 to 65535 |
+| `--listen any\|loopback\|<address>` | `any` | the address listened on: `any` is every address of the host, `loopback` is `127.0.0.1`, and a numeric IPv4 or IPv6 address is that one address |
+| `--manifest path` | the installed site | static site manifest; without it the reference site is served where the package installed it |
+| `--no-site` | — | serve only `/ws`; not together with `--manifest` |
 | `--backend raw\|avb` | `avb` on macOS, `raw` elsewhere | `raw` runs statusbar's own controller on a raw L2 socket (needs CAP_NET_RAW or root); `avb` uses the macOS AVB framework and exists only there |
 | `--controller-id 0x...` | `0x70B3D5EDC2100001` | this controller's entity ID, in hex; give each bridge on one network its own |
 | `--offline <blob.aem>` | — | no network: serve the model in a `.aem` descriptor image |
 | `--offline-store <dir> <fp>` | — | no network: serve the model stored under fingerprint `<fp>` in a model store |
 | `--offline-galaxy [model]` | `GX-816` | no network: serve the generated galaxy proxy model, plus the scene endpoints |
 
-The server listens on every address of the host. Where a new IPv6
-socket also takes IPv4 connections (on Linux, the default
-`net.ipv6.bindv6only=0`), it binds the IPv6 wildcard `[::]`, so browsers
-reach it by IPv4, by IPv6 and by IPv6 link-local address, and a `.local`
-name that resolves to IPv6 first works too. Where it cannot, or the host
-has no IPv6, it binds `0.0.0.0`. The start line says which:
+With `--listen any`, the default, the server listens on every address
+of the host. Where a new IPv6 socket also takes IPv4 connections (on
+Linux, the default `net.ipv6.bindv6only=0`), it binds the IPv6 wildcard
+`[::]`, so browsers reach it by IPv4, by IPv6 and by IPv6 link-local
+address, and a `.local` name that resolves to IPv6 first works too.
+Where it cannot, or the host has no IPv6, it binds `0.0.0.0`. The start
+line says which:
 
     widget bridge on eth0: http://[::]:8080/  ws://[::]:8080/ws (every address)
+
+The bridge has no authentication, so on a computer that is also on
+other networks (a laptop with Wi-Fi) give it `--listen loopback`. Only a
+browser on the same computer then reaches it, at `http://127.0.0.1:8080/`:
+
+    widget bridge on en7: http://127.0.0.1:8080/  ws://127.0.0.1:8080/ws
+
+A numeric address binds that one address, for a host with a separate
+control network. An IPv6 link-local address takes its interface as
+`fe80::1%eth0`. A host name is not looked up: `--listen localhost` is a
+bad command line.
+
+Without `--manifest` the bridge serves the reference site from where
+the package installed it
+(`<prefix>/share/statusbar-atdecc-control/widget-bridge-site/manifest.toml`,
+the prefix being the one the build was configured with). A bridge run
+from a build directory with nothing installed finds no site and says
+`No site: only /ws is served`; name the one in the source tree with
+`--manifest statusbar/widget_bridge/site/manifest.toml`.
 
 The bridge takes up to 16 HTTP connections at once and request bodies up
 to 1 MiB (a full scene is about 100 KiB). Ctrl-C (SIGINT or SIGTERM)
 stops it. It exits with status 2 on a bad command line and 1 when the
-manifest, the backend, the offline model or the port cannot be opened.
+manifest, the backend, the offline model or the address and port cannot
+be opened.
 
 What the widgets show:
 
@@ -325,6 +348,7 @@ the header whenever the endpoints exist (the hello frame advertises
 them), so the whole loop works without curl. Author a scene offline
 in the web UI, capture it, and recall it onto the live device later
 with `statusbar-galaxy-scene --recall`.
+
 
 ## Bench tools (`controlplane`)
 

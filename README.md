@@ -82,7 +82,9 @@ host that cannot run them.
 
 The proxies and the widget bridge carry no authentication: anyone who can
 reach the bridge's HTTP/WebSocket port, or send AECP on the segment, can
-change device state. Run them on an isolated control network. The Pi 5
+change device state. Run them on an isolated control network. On a
+computer that is also on other networks, give the bridge `--listen
+loopback` so only that computer reaches it. The Pi 5
 image serves the bridge on port 80 on every address; build the image with
 `--no-web-ui` to leave it out, and reach a bridge from outside the control
 network through an ssh tunnel, as OPERATIONS.md describes.

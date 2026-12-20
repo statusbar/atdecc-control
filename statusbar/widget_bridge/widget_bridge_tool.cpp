@@ -3,14 +3,17 @@
 
 // The M8 widget bridge server (docs/history/PLAN.md §12).
 //
-//   statusbar-widget-bridge <interface> [--port n] [--manifest path]
-//       [--backend raw|avb] [--controller-id 0x...]
+//   statusbar-widget-bridge <interface> [--port n] [--listen address]
+//       [--manifest path | --no-site] [--backend raw|avb]
+//       [--controller-id 0x...]
 //
 //   interface      network interface for the ATDECC control plane
-//   --port         HTTP/WS listen port (default 8080, every IPv6 and IPv4
-//                  address)
-//   --manifest     static site manifest (docs/history/PLAN.md §12.5); without it only
-//                  /ws is served
+//   --port         HTTP/WS listen port (default 8080)
+//   --listen       the address listened on: any (default, every IPv6 and
+//                  IPv4 address), loopback (127.0.0.1), or a numeric address
+//   --manifest     static site manifest (docs/history/PLAN.md §12.5); without it the
+//                  installed site is served where it is installed
+//   --no-site      serve only /ws
 //   --backend      controller backend (default: platform default — the
 //                  macOS AVB framework there, raw L2 socket elsewhere)
 //   --controller-id  this controller's entity_id (default JDKS bridge id)
@@ -30,22 +33,33 @@
 #include "statusbar/widget_bridge/offline_scenes.hpp"
 #include "statusbar/widget_bridge/offline_service.hpp"
 #include "statusbar/widget_bridge/widget_bridge.hpp"
+#include "statusbar/widget_bridge/widget_bridge_options.hpp"
 
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <optional>
 #include <print>
+#include <span>
 #include <string>
-
-#include <sys/socket.h>
 
 using namespace statusbar;
 using namespace statusbar::widget_bridge;
 
 namespace {
+
+using Options = BridgeOptions;
+
+/// The manifest of the site this build installs, empty when the build names none.
+constexpr std::string_view INSTALLED_SITE_MANIFEST =
+#ifdef STATUSBAR_WIDGET_BRIDGE_SITE_MANIFEST
+    STATUSBAR_WIDGET_BRIDGE_SITE_MANIFEST;
+#else
+    "";
+#endif
 
 auto now_ns() -> std::int64_t
 {
@@ -72,10 +86,11 @@ auto usage() -> int
 {
     std::println(
         stderr,
-        "usage: statusbar-widget-bridge <interface> [--port n] [--manifest path]\n"
+        "usage: statusbar-widget-bridge <interface> [--port n] [--listen any|loopback|<address>]\n"
+        "                               [--manifest path | --no-site]\n"
         "                               [--backend raw|avb] [--controller-id 0x...]\n"
         "  offline (no interface, no network):\n"
-        "       statusbar-widget-bridge --offline <blob.aem> [--port n] [--manifest path]\n"
+        "       statusbar-widget-bridge --offline <blob.aem> [--port n] [--listen ...] [--manifest path]\n"
         "       statusbar-widget-bridge --offline-store <dir> <fingerprint> ...\n"
         "       statusbar-widget-bridge --offline-galaxy [GX-408|GX-816|GX-816-AES3] ...");
     return 2;
@@ -87,96 +102,12 @@ auto read_file(std::string const& path) -> std::vector<std::uint8_t>
     return {std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
 }
 
-/// The command line.
-struct Options
+/// The site manifest @p o asks for: its own, else this build's installed one when it is there.
+auto chosen_manifest(Options const& o) -> std::string
 {
-    std::string interface_name;
-    std::uint16_t port = 8080;
-    std::string manifest_path;
-    std::string backend{atdecc_tools::default_controller_backend()};
-    std::uint64_t controller_id_bits = 0x70B3D5EDC2100001ULL;  // JDKS OUI-36, widget-bridge block
-    std::string offline_blob_path;
-    std::string offline_store_dir;
-    std::string offline_store_fingerprint;
-    std::string offline_galaxy_model;
-    bool offline_galaxy = false;
-
-    [[nodiscard]] auto offline() const -> bool
-    {
-        return !offline_blob_path.empty() || !offline_store_dir.empty() || offline_galaxy;
-    }
-};
-
-/// Takes the argument at argv[i] (and its values, advancing @p i) into @p o.
-/// False for one the usage does not allow.
-auto parse_option(Options& o, int argc, char** argv, int& i) -> bool
-{
-    std::string const arg = argv[i];
-    auto next = [&]() -> char const* { return (i + 1 < argc) ? argv[++i] : nullptr; };
-    if (arg == "--port") {
-        auto const* v = next();
-        if (v == nullptr) {
-            return false;
-        }
-        o.port = std::uint16_t(std::strtoul(v, nullptr, 10));
-    } else if (arg == "--manifest") {
-        auto const* v = next();
-        if (v == nullptr) {
-            return false;
-        }
-        o.manifest_path = v;
-    } else if (arg == "--backend") {
-        auto const* v = next();
-        if (v == nullptr) {
-            return false;
-        }
-        o.backend = v;
-    } else if (arg == "--controller-id") {
-        auto const* v = next();
-        if (v == nullptr) {
-            return false;
-        }
-        o.controller_id_bits = std::strtoull(v, nullptr, 16);
-    } else if (arg == "--offline") {
-        auto const* v = next();
-        if (v == nullptr) {
-            return false;
-        }
-        o.offline_blob_path = v;
-    } else if (arg == "--offline-store") {
-        auto const* dir = next();
-        auto const* fp = next();
-        if (dir == nullptr || fp == nullptr) {
-            return false;
-        }
-        o.offline_store_dir = dir;
-        o.offline_store_fingerprint = fp;
-    } else if (arg == "--offline-galaxy") {
-        o.offline_galaxy = true;
-        if (i + 1 < argc && !std::string_view{argv[i + 1]}.starts_with("--")) {
-            o.offline_galaxy_model = argv[++i];
-        }
-    } else if (o.interface_name.empty() && !arg.starts_with("--")) {
-        o.interface_name = arg;
-    } else {
-        return false;
-    }
-    return true;
-}
-
-/// The command line, or nothing where it breaks the usage.
-auto parse_options(int argc, char** argv) -> std::optional<Options>
-{
-    Options o;
-    for (int i = 1; i < argc; ++i) {
-        if (!parse_option(o, argc, argv, i)) {
-            return std::nullopt;
-        }
-    }
-    if (o.interface_name.empty() && !o.offline()) {
-        return std::nullopt;
-    }
-    return o;
+    std::error_code ignored;
+    bool const installed = (!INSTALLED_SITE_MANIFEST.empty()) && std::filesystem::exists(INSTALLED_SITE_MANIFEST, ignored);
+    return site_manifest_path(o, INSTALLED_SITE_MANIFEST, installed);
 }
 
 /// Loads the static site manifest at @p path into @p manifest; an empty path
@@ -184,6 +115,7 @@ auto parse_options(int argc, char** argv) -> std::optional<Options>
 auto load_manifest(std::string const& path, std::optional<http::StaticManifest>& manifest) -> bool
 {
     if (path.empty()) {
+        std::println(stderr, "No site: only /ws is served");
         return true;
     }
     auto loaded = http::StaticManifest::load(path);
@@ -288,11 +220,12 @@ auto bridge_limits() -> http::HttpLimits
     return limits;
 }
 
-/// The bridge on every address of the host on @p port.
-auto bridge_config(std::uint16_t port, http::StaticManifest const* site, WidgetLabelProvider* labels) -> WidgetBridgeConfig
+/// The bridge on the address @p o asks for.
+auto bridge_config(Options const& o, http::StaticManifest const* site, WidgetLabelProvider* labels) -> WidgetBridgeConfig
 {
     WidgetBridgeConfig config;
-    config.bind = all_interfaces_address(port);
+    // parse_bridge_options() took only a --listen value that names an address.
+    config.bind = listen_address(o.listen, o.port, all_interfaces_address(o.port)).value_or(config.bind);
     config.limits = bridge_limits();
     config.site = site;
     config.labels = labels;
@@ -317,15 +250,11 @@ auto register_scenes(OfflineState& state, WidgetBridge& bridge, std::optional<Of
 
 void announce(Options const& o, WidgetBridgeConfig const& config)
 {
-    char const* const any_host = config.bind.family() == AF_INET6 ? "[::]" : "0.0.0.0";
     std::println(
         stderr,
-        "widget bridge on {}: http://{}:{}/  ws://{}:{}/ws (every address)",
+        "widget bridge on {}: {}",
         o.offline() ? "(offline)" : o.interface_name,
-        any_host,
-        o.port,
-        any_host,
-        o.port);
+        listen_urls(config.bind, o.listens_on_every_address()));
 }
 
 /// Runs the bridge until a stop signal.
@@ -367,10 +296,10 @@ auto run(
     // GALAXY proxy models get their schema enum labels (a non-galaxy
     // entity_model_id costs one map miss).
     static GalaxyWidgetLabels galaxy_labels;
-    WidgetBridgeConfig const config = bridge_config(o.port, site, &galaxy_labels);
+    WidgetBridgeConfig const config = bridge_config(o, site, &galaxy_labels);
     WidgetBridge bridge{std::move(service), config};
     if (!bridge.valid()) {
-        std::println(stderr, "Error: cannot bind HTTP server on port {}", o.port);
+        std::println(stderr, "Error: cannot bind HTTP server on {}", config.bind.to_string());
         return 1;
     }
     return start_and_serve(o, state, bridge, config);
@@ -380,12 +309,12 @@ auto run(
 
 auto main(int argc, char** argv) -> int
 {
-    auto const options = parse_options(argc, argv);
+    auto const options = parse_bridge_options(std::span<char const* const>{argv, static_cast<std::size_t>(argc)}.subspan(1));
     if (!options) {
         return usage();
     }
     static std::optional<http::StaticManifest> manifest;
     static OfflineState offline;  // kept alive for the scene endpoints
-    auto service = load_manifest(options->manifest_path, manifest) ? make_service(*options, offline) : nullptr;
+    auto service = load_manifest(chosen_manifest(*options), manifest) ? make_service(*options, offline) : nullptr;
     return service == nullptr ? 1 : run(*options, offline, std::move(service), manifest ? &*manifest : nullptr);
 }
