@@ -117,6 +117,8 @@
      are not the group's primaries, each in its own column. */
   .grouprow { display: grid; align-items: center; gap: 0.15rem 1.25rem; padding: 0.15rem 1rem; }
   .grouprow .widget { background: transparent; padding: 0.1rem 0; min-width: 0; }
+  .grouprow .groupleft { cursor: default; }
+  .grouprow .chev { visibility: hidden; }
   @media (max-width: 720px) {
     .grouprow { grid-template-columns: 1fr !important; }
     .grouprow > * { grid-column: auto !important; grid-row: auto !important; }
@@ -566,7 +568,8 @@ function fmtValue(v, step) {
 // Top-level disclosable sections, then per-channel disclosable groups
 // (from the entity's CONTROL_BLOCKs, carried as each widget's `group`).
 // Primary channel controls (GAIN / MUTE control types) stay visible in
-// the group header; the rest disclose.
+// the group header; the rest disclose. A group small enough for one row
+// (GROUP_ROW_MAX) shows all of its controls and has nothing to disclose.
 // The sections every entity may have, in the order shown. A section named for
 // a family of blocks (classify) that is none of these comes after Outputs, in
 // the order the entity has them.
@@ -719,7 +722,7 @@ function render() {
       for (const gname of names) {
         const ws = groups.get(gname);
         if (ws.length <= GROUP_ROW_MAX) {
-          body.appendChild(buildGroupRow(id, sec, gname, ws, rowColumns));
+          body.appendChild(buildGroupRow(id, gname, ws, rowColumns));
           continue;
         }
         // Primaries: the strip's main gain and mute — the first of each
@@ -775,13 +778,12 @@ function groupPrimaries(ws) {
   return [ws.find((w) => w.ct === CT_GAIN), ws.find((w) => w.ct === CT_MUTE)].filter(Boolean);
 }
 
-// A group of a few controls as one row: its triangle and title, then each
-// control in the column of its place in the group, so the same control is in
-// the same column in every group of the section. Closed, the row shows the
-// primaries alone, in their columns; the triangle shows the rest in theirs.
-function buildGroupRow(id, sec, gname, ws, columns) {
-  const gkey = `${id}|${sec}|${gname}`;
-  const primaries = groupPrimaries(ws);
+// A group of a few controls as one row: its title, then each control in the
+// column of its place in the group, so the same control is in the same column
+// in every group of the section. All of them are in sight: the row is as tall
+// with some of them hidden, so there is nothing to close. The triangle's place
+// is kept empty, so the title lines up with the titles of larger groups.
+function buildGroupRow(id, gname, ws, columns) {
   const grp = document.createElement("div");
   grp.className = "group grouprow";
   grp.style.gridTemplateColumns = `9.5rem repeat(${columns}, minmax(0, 1fr))`;
@@ -790,30 +792,20 @@ function buildGroupRow(id, sec, gname, ws, columns) {
   left.className = "groupleft";
   const chev = document.createElement("button");
   chev.className = "chev";
+  chev.disabled = true;
+  chev.textContent = "\u25B8";
   const title = document.createElement("span");
   title.className = "grouptitle";
   title.textContent = gname;
   left.append(chev, title);
   grp.appendChild(left);
 
-  const disclosed = [];
   ws.forEach((w, place) => {
     const el = buildWidget(id, w);
     el.style.gridColumn = String(place + 2);
     el.style.gridRow = "1";
-    if (!primaries.includes(w)) disclosed.push(el);
     grp.appendChild(el);
   });
-  const show = (open) => {
-    chev.textContent = open ? "\u25BE" : "\u25B8";
-    for (const el of disclosed) el.hidden = !open;
-  };
-  show(openKeys.has(gkey));
-  left.onclick = () => {
-    const opening = !openKeys.has(gkey);
-    if (opening) openKeys.add(gkey); else openKeys.delete(gkey);
-    show(opening);
-  };
   return grp;
 }
 
