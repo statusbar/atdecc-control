@@ -539,19 +539,19 @@ int GalaxyProxy::poll(unsigned timeout_ms, std::uint64_t now_ns)
     return lines;
 }
 
-Status GalaxyProxy::start(net::MessageReactor& reactor, std::string_view interface_name)
+Status GalaxyProxy::start(net::MessageReactor& reactor, std::string_view interface_name, sm::TimePoint const now)
 {
     if (config_.mirror_avb_info) {
         host_.mirror_avb_info_from(
             eui64_from(config_.galaxy_entity_id), eui64_from(derive_proxy_entity_id(config_.galaxy_entity_id)));
     }
-    auto st = host_.start_control_plane(reactor, interface_name);
+    auto st = host_.start_control_plane(reactor, interface_name, now);
     if (st) {
         // Drive the supervisor out of Down: link up now; poll() then feeds
         // start_protocols on that transition is what starts ADP. (Init ->
         // Ready needs gPTP lock, but ADP does not; Init's Timeout event is
         // the gPTP watchdog back to Down — never feed it from here.)
-        host_.on_link_up(sm::TimePoint{std::chrono::steady_clock::now().time_since_epoch()});
+        host_.on_link_up(now);
     }
     return st;
 }

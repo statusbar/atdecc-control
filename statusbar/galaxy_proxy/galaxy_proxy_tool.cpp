@@ -166,7 +166,7 @@ int main(int argc, char** argv)
 
     auto& stop = itc::install_stop_signal();
     net::MessageReactor reactor{stop, net::monotonic_ns, 10};
-    if (auto st = proxy.start(reactor, interface_name); !st) {
+    if (auto st = proxy.start(reactor, interface_name, sm::Clock::now()); !st) {
         fprintf(stderr, "control plane start failed on %s\n", interface_name.c_str());
         return 1;
     }

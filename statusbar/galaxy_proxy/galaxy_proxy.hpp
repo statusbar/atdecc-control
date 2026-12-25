@@ -8,6 +8,7 @@
 #include "statusbar/galaxy_proxy/galaxy_aem_model.hpp"
 #include "statusbar/galaxy_proxy/galaxy_proxy_handler.hpp"
 #include "statusbar/nanoavb/nanoavb_aem_descriptor_storage_handler.hpp"
+#include "statusbar/sm/sm_core.hpp"
 
 #include <cstdint>
 #include <string>
@@ -104,7 +105,8 @@ class GalaxyProxy
 
     // ---- northbound (ATDECC control plane) --------------------------
 
-    Status start(net::MessageReactor& reactor, std::string_view interface_name);
+    /// Bring the control plane up on @p interface_name, at the time @p now of @p reactor's clock.
+    Status start(net::MessageReactor& reactor, std::string_view interface_name, sm::TimePoint now);
     Status stop();
     bool running() const noexcept { return host_.is_running(); }
 
