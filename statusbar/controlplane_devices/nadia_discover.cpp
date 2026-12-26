@@ -10,53 +10,82 @@
 
 namespace statusbar::controlplane_devices {
 
+namespace {
+
+/// The comma-separated item of @p text that starts at @p at; moves @p at
+/// past the comma that ends it.
+std::string_view next_shape_item(std::string_view text, std::size_t& at)
+{
+    auto end = text.find(',', at);
+    if (end == std::string_view::npos) {
+        end = text.size();
+    }
+    auto item = text.substr(at, end - at);
+    at = end + 1;
+    return item;
+}
+
+/// Sets the field of @p shape that @p key names to @p value; false when
+/// no field has that name.
+bool set_shape_field(NadiaShape& shape, std::string_view key, std::uint16_t value)
+{
+    if (key == "inputs") {
+        shape.inputs = value;
+    } else if (key == "buses") {
+        shape.buses = value;
+    } else if (key == "outputs") {
+        shape.outputs = value;
+    } else if (key == "listens") {
+        shape.listens = value;
+    } else if (key == "vgroups") {
+        shape.vgroups = value;
+    } else if ((key == "bands") || (key == "eq_bands")) {
+        shape.eq_bands = value;
+    } else if (key == "system") {
+        shape.system = value != 0;
+    } else if (key == "vras") {
+        shape.vras = value;
+    } else if (key == "vras_inputs") {
+        shape.vras_inputs = value;
+    } else if (key == "vras_returns") {
+        shape.vras_returns = value;
+    } else if (key == "vras_outputs") {
+        shape.vras_outputs = value;
+    } else if (key == "reflections") {
+        shape.reflections = value;
+    } else if (key == "monitors") {
+        shape.monitors = value;
+    } else if (key == "agcs") {
+        shape.agcs = value;
+    } else if (key == "master") {
+        shape.master = value != 0;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+/// Reads one "key=value" item into @p shape; false when the item has no
+/// '=' or names no field.
+bool read_shape_item(std::string_view item, NadiaShape& shape)
+{
+    auto eq = item.find('=');
+    if (eq == std::string_view::npos) {
+        return false;
+    }
+    auto key = item.substr(0, eq);
+    auto value = std::uint16_t(atoi(std::string(item.substr(eq + 1)).c_str()));
+    return set_shape_field(shape, key, value);
+}
+
+}  // namespace
+
 bool parse_nadia_shape(std::string_view text, NadiaShape& shape)
 {
     std::size_t at = 0;
-    while (at < text.size()) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
-        auto end = text.find(',', at);
-        if (end == std::string_view::npos) {
-            end = text.size();
-        }
-        auto item = text.substr(at, end - at);
-        at = end + 1;
-        auto eq = item.find('=');
-        if (eq == std::string_view::npos) {
-            return false;
-        }
-        auto key = item.substr(0, eq);
-        auto value = std::uint16_t(atoi(std::string(item.substr(eq + 1)).c_str()));
-        if (key == "inputs") {
-            shape.inputs = value;
-        } else if (key == "buses") {
-            shape.buses = value;
-        } else if (key == "outputs") {
-            shape.outputs = value;
-        } else if (key == "listens") {
-            shape.listens = value;
-        } else if (key == "vgroups") {
-            shape.vgroups = value;
-        } else if ((key == "bands") || (key == "eq_bands")) {
-            shape.eq_bands = value;
-        } else if (key == "system") {
-            shape.system = value != 0;
-        } else if (key == "vras") {
-            shape.vras = value;
-        } else if (key == "vras_inputs") {
-            shape.vras_inputs = value;
-        } else if (key == "vras_returns") {
-            shape.vras_returns = value;
-        } else if (key == "vras_outputs") {
-            shape.vras_outputs = value;
-        } else if (key == "reflections") {
-            shape.reflections = value;
-        } else if (key == "monitors") {
-            shape.monitors = value;
-        } else if (key == "agcs") {
-            shape.agcs = value;
-        } else if (key == "master") {
-            shape.master = value != 0;
-        } else {
+    while (at < text.size()) {
+        auto item = next_shape_item(text, at);
+        if (!read_shape_item(item, shape)) {
             return false;
         }
     }

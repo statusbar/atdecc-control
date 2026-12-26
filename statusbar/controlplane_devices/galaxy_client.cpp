@@ -48,43 +48,65 @@ std::string ms_text(std::uint64_t ns)
     return std::to_string(ns / 1'000'000u);
 }
 
+/// Reads the outcome of a connect that poll reported finished; false,
+/// with @p error set, when the connect failed.
+bool connect_succeeded(int fd, std::string& error)
+{
+    int so_error = 0;
+    socklen_t len = sizeof so_error;
+    if ((::getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &len) != 0) || (so_error != 0)) {
+        error = std::strerror(so_error != 0 ? so_error : errno);
+        return false;
+    }
+    return true;
+}
+
+/// Waits up to @p timeout_ms for a connect in progress on @p fd; false,
+/// with @p error set, when it times out or fails.
+bool wait_for_connect(int fd, unsigned timeout_ms, std::string& error)
+{
+    pollfd pfd{fd, POLLOUT, 0};
+    int rc = ::poll(&pfd, 1, int(timeout_ms));
+    if (rc <= 0) {
+        error = rc == 0 ? "connect timeout" : std::strerror(errno);
+        return false;
+    }
+    return connect_succeeded(fd, error);
+}
+
+/// Connects @p fd to @p ai without blocking for longer than
+/// @p timeout_ms and leaves it blocking; false, with @p error set, when
+/// any step fails. The caller keeps the descriptor either way.
+bool connect_socket(int fd, addrinfo const* ai, unsigned timeout_ms, std::string& error)
+{
+    if (!net::set_nonblocking(fd)) {
+        error = "set_nonblocking failed";
+        return false;
+    }
+    int rc = ::connect(fd, ai->ai_addr, ai->ai_addrlen);
+    if ((rc != 0) && (errno != EINPROGRESS)) {
+        error = std::strerror(errno);
+        return false;
+    }
+    if ((rc != 0) && (!wait_for_connect(fd, timeout_ms, error))) {
+        return false;
+    }
+    if (!net::set_blocking(fd)) {
+        error = "set_blocking failed";
+        return false;
+    }
+    return true;
+}
+
 /// Non-blocking connect with a poll timeout; returns a connected fd or -1.
 int connect_with_timeout(addrinfo const* ai, unsigned timeout_ms, std::string& error)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+{
     int fd = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
     if (fd < 0) {
         error = std::strerror(errno);
         return -1;
     }
-    if (!net::set_nonblocking(fd)) {
-        error = "set_nonblocking failed";
-        ::close(fd);
-        return -1;
-    }
-    int rc = ::connect(fd, ai->ai_addr, ai->ai_addrlen);
-    if ((rc != 0) && (errno != EINPROGRESS)) {
-        error = std::strerror(errno);
-        ::close(fd);
-        return -1;
-    }
-    if (rc != 0) {
-        pollfd pfd{fd, POLLOUT, 0};
-        rc = ::poll(&pfd, 1, int(timeout_ms));
-        if (rc <= 0) {
-            error = rc == 0 ? "connect timeout" : std::strerror(errno);
-            ::close(fd);
-            return -1;
-        }
-        int so_error = 0;
-        socklen_t len = sizeof so_error;
-        if ((::getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &len) != 0) || (so_error != 0)) {
-            error = std::strerror(so_error != 0 ? so_error : errno);
-            ::close(fd);
-            return -1;
-        }
-    }
-    if (!net::set_blocking(fd)) {
-        error = "set_blocking failed";
+    if (!connect_socket(fd, ai, timeout_ms, error)) {
         ::close(fd);
         return -1;
     }

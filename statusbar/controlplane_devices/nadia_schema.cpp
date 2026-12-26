@@ -412,29 +412,36 @@ std::optional<ControlPointId> NadiaNamespace::resolve_name(std::string_view frie
     return it->second;
 }
 
-std::optional<double> nadia_scalar_of(NadiaValueKind kind, double floor, std::string_view value)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+namespace {
+
+/// @p value without the white space at either end.
+std::string_view without_outer_space(std::string_view value)
+{
     while ((!value.empty()) && std::isspace(static_cast<unsigned char>(value.front()))) {
         value.remove_prefix(1);
     }
     while ((!value.empty()) && std::isspace(static_cast<unsigned char>(value.back()))) {
         value.remove_suffix(1);
     }
-    if (value.empty() || (kind == NadiaValueKind::text)) {
-        return std::nullopt;
+    return value;
+}
+
+/// 1.0 or 0.0 for the device's spellings of true and false; nullopt for
+/// anything else.
+std::optional<double> boolean_scalar_of(std::string_view value)
+{
+    if ((value == "true") || (value == "True") || (value == "1")) {
+        return 1.0;
     }
-    if (kind == NadiaValueKind::boolean) {
-        if ((value == "true") || (value == "True") || (value == "1")) {
-            return 1.0;
-        }
-        if ((value == "false") || (value == "False") || (value == "0")) {
-            return 0.0;
-        }
-        return std::nullopt;
+    if ((value == "false") || (value == "False") || (value == "0")) {
+        return 0.0;
     }
-    if ((value == "-inf") || (value == "-Inf") || (value == "-INF")) {
-        return floor;
-    }
+    return std::nullopt;
+}
+
+/// The number @p value starts with; nullopt when it starts with none.
+std::optional<double> leading_number_of(std::string_view value)
+{
     std::string text(value);
     char* end = nullptr;
     double num = std::strtod(text.c_str(), &end);
@@ -443,6 +450,23 @@ std::optional<double> nadia_scalar_of(NadiaValueKind kind, double floor, std::st
     }
     // A trailing unit suffix ("dB", "ms") after the number is tolerated.
     return num;
+}
+
+}  // namespace
+
+std::optional<double> nadia_scalar_of(NadiaValueKind kind, double floor, std::string_view value)
+{
+    value = without_outer_space(value);
+    if (value.empty() || (kind == NadiaValueKind::text)) {
+        return std::nullopt;
+    }
+    if (kind == NadiaValueKind::boolean) {
+        return boolean_scalar_of(value);
+    }
+    if ((value == "-inf") || (value == "-Inf") || (value == "-INF")) {
+        return floor;
+    }
+    return leading_number_of(value);
 }
 
 std::string nadia_format_value(NadiaValueKind kind, double value)

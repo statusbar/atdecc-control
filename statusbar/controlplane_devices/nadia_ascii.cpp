@@ -195,8 +195,86 @@ std::string nadia_unsubscribe_all()
     return "unsubscribeall\n";
 }
 
+namespace {
+
+/// Drops one leading space from @p rest, when it has one.
+void skip_one_space(std::string_view& rest)
+{
+    if ((!rest.empty()) && (rest.front() == ' ')) {
+        rest.remove_prefix(1);
+    }
+}
+
+/// Takes a leading "(tag)" off @p rest into @p tag; a @p rest that does
+/// not open with '(' is left alone. False when the '(' is never closed.
+bool take_tag(std::string_view& rest, std::string_view& tag)
+{
+    if (rest.empty() || (rest.front() != '(')) {
+        return true;
+    }
+    auto close = rest.find(')');
+    if (close == std::string_view::npos) {
+        return false;
+    }
+    tag = rest.substr(1, close - 1);
+    rest.remove_prefix(close + 1);
+    return true;
+}
+
+/// Splits "Name = value" into its two parts. The name never contains
+/// '=', so the first " = " is the split; the value keeps everything after
+/// it verbatim (it may itself hold '='). False when @p rest has neither
+/// that split nor a trailing "Name =".
+bool split_name_and_value(std::string_view rest, std::string_view& name, std::string_view& value)
+{
+    auto eq = rest.find(" = ");
+    if (eq != std::string_view::npos) {
+        name = rest.substr(0, eq);
+        value = rest.substr(eq + 3);
+        return true;
+    }
+    // A trailing "Name =" with nothing after the space.
+    if ((rest.size() >= 2) && (rest.substr(rest.size() - 2) == " =")) {
+        name = rest.substr(0, rest.size() - 2);
+        return true;
+    }
+    return false;
+}
+
+/// Reads "Name = value" from @p rest into @p out and says what kind of
+/// line that makes it.
+NadiaLineKind read_name_and_value(std::string_view rest, NadiaParsedLine& out)
+{
+    if (!split_name_and_value(rest, out.name, out.value)) {
+        return NadiaLineKind::other;
+    }
+    while ((!out.name.empty()) && (out.name.back() == ' ')) {
+        out.name.remove_suffix(1);
+    }
+    out.unknown_address = out.name.empty() && (out.value == "unset");
+    return NadiaLineKind::value;
+}
+
+/// Reads what follows "Got" on a line, " (tag): Name = value" with the
+/// tag optional, into @p out and says what kind of line that makes it.
+NadiaLineKind read_after_got(std::string_view rest, NadiaParsedLine& out)
+{
+    skip_one_space(rest);
+    if (!take_tag(rest, out.tag)) {
+        return NadiaLineKind::other;
+    }
+    if (rest.empty() || (rest.front() != ':')) {
+        return NadiaLineKind::other;
+    }
+    rest.remove_prefix(1);
+    skip_one_space(rest);
+    return read_name_and_value(rest, out);
+}
+
+}  // namespace
+
 NadiaParsedLine parse_nadia_line(std::string_view line)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+{
     NadiaParsedLine out;
     if (line.empty()) {
         return out;
@@ -206,51 +284,7 @@ NadiaParsedLine parse_nadia_line(std::string_view line)
         out.kind = NadiaLineKind::other;
         return out;
     }
-    auto rest = line.substr(GOT.size());
-    if ((!rest.empty()) && (rest.front() == ' ')) {
-        rest.remove_prefix(1);
-    }
-    if ((!rest.empty()) && (rest.front() == '(')) {
-        auto close = rest.find(')');
-        if (close == std::string_view::npos) {
-            out.kind = NadiaLineKind::other;
-            return out;
-        }
-        out.tag = rest.substr(1, close - 1);
-        rest.remove_prefix(close + 1);
-    }
-    if (rest.empty() || (rest.front() != ':')) {
-        out.kind = NadiaLineKind::other;
-        return out;
-    }
-    rest.remove_prefix(1);
-    if ((!rest.empty()) && (rest.front() == ' ')) {
-        rest.remove_prefix(1);
-    }
-    // The name never contains '=', so the first " = " is the split; the
-    // value keeps everything after it verbatim (it may itself hold '=').
-    auto eq = rest.find(" = ");
-    std::string_view name;
-    std::string_view value;
-    if (eq == std::string_view::npos) {
-        // A trailing "Name =" with nothing after the space.
-        if ((rest.size() >= 2) && (rest.substr(rest.size() - 2) == " =")) {
-            name = rest.substr(0, rest.size() - 2);
-        } else {
-            out.kind = NadiaLineKind::other;
-            return out;
-        }
-    } else {
-        name = rest.substr(0, eq);
-        value = rest.substr(eq + 3);
-    }
-    while ((!name.empty()) && (name.back() == ' ')) {
-        name.remove_suffix(1);
-    }
-    out.kind = NadiaLineKind::value;
-    out.name = name;
-    out.value = value;
-    out.unknown_address = name.empty() && (value == "unset");
+    out.kind = read_after_got(line.substr(GOT.size()), out);
     return out;
 }
 

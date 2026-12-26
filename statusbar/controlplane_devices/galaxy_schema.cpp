@@ -39,85 +39,129 @@ struct Emit
     }
 };
 
+/// Where the digit of the group reference that starts at def[i] sits;
+/// nullopt when def[i] does not start a "$N" or "$@N" reference.
+std::optional<std::size_t> group_digit_at(std::string_view def, std::size_t i)
+{
+    if ((def[i] != '$') || ((i + 1) >= def.size())) {
+        return std::nullopt;
+    }
+    bool letter = def[i + 1] == '@';
+    std::size_t digit_at = letter ? i + 2 : i + 1;
+    if ((digit_at >= def.size()) || (def[digit_at] < '1') || (def[digit_at] > '9')) {
+        return std::nullopt;
+    }
+    return digit_at;
+}
+
+/// Appends group text @p g to @p out: as it is, or, when @p letter is
+/// set, as the letter its number stands for (1 -> A).
+void append_group(std::string& out, std::string const& g, bool letter)
+{
+    if (letter) {
+        unsigned n = 0;
+        std::from_chars(g.data(), g.data() + g.size(), n);
+        out.push_back(char('A' + n - 1));
+    } else {
+        out.append(g);
+    }
+}
+
 std::string substitute(std::string_view def, std::vector<std::string> const& groups)
 {
     std::string out;
-    for (std::size_t i = 0; i < def.size(); ++i) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
-        if ((def[i] != '$') || ((i + 1) >= def.size())) {
+    for (std::size_t i = 0; i < def.size(); ++i) {
+        auto const digit_at = group_digit_at(def, i);
+        if (!digit_at) {
             out.push_back(def[i]);
             continue;
         }
-        bool letter = def[i + 1] == '@';
-        std::size_t digit_at = letter ? i + 2 : i + 1;
-        if ((digit_at >= def.size()) || (def[digit_at] < '1') || (def[digit_at] > '9')) {
-            out.push_back(def[i]);
-            continue;
-        }
-        auto const& g = groups[std::size_t(def[digit_at] - '1')];
-        if (letter) {
-            unsigned n = 0;
-            std::from_chars(g.data(), g.data() + g.size(), n);
-            out.push_back(char('A' + n - 1));
-        } else {
-            out.append(g);
-        }
-        i = digit_at;
+        append_group(out, groups[std::size_t(def[*digit_at] - '1')], def[i + 1] == '@');
+        i = *digit_at;
     }
     return out;
 }
 
-void expand(
-    std::string_view pattern,
-    std::string_view def,
-    bool read_only,
-    std::string& prefix,
-    std::vector<std::string>& groups,
-    Emit& emit)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
-    auto open = pattern.find('{');
-    if (open == std::string_view::npos) {
-        auto saved = prefix.size();
-        prefix.append(pattern);
-        emit(prefix, substitute(def, groups), read_only);
-        prefix.resize(saved);
-        return;
+/// What one template carries through its expansion: its default and
+/// flag, the path built so far, and the group values chosen so far.
+struct Expansion
+{
+    std::string_view def;
+    bool read_only;
+    Emit& emit;
+    std::string prefix;
+    std::vector<std::string> groups;
+};
+
+void expand(std::string_view pattern, Expansion& e);
+
+/// Expands @p rest once with @p value chosen for the group before it.
+void expand_with_value(std::string value, std::string_view rest, Expansion& e)
+{
+    auto inner = e.prefix.size();
+    e.prefix.append(value);
+    e.groups.push_back(std::move(value));
+    expand(rest, e);
+    e.groups.pop_back();
+    e.prefix.resize(inner);
+}
+
+/// Expands @p rest for every number of the "lo-hi" range in @p body,
+/// whose '-' sits at @p dash.
+void expand_range(std::string_view body, std::size_t dash, std::string_view rest, Expansion& e)
+{
+    unsigned lo = 0, hi = 0;
+    std::from_chars(body.data(), body.data() + dash, lo);
+    std::from_chars(body.data() + dash + 1, body.data() + body.size(), hi);
+    for (unsigned v = lo; v <= hi; ++v) {
+        expand_with_value(std::to_string(v), rest, e);
     }
+}
+
+/// Expands @p rest for every alternative of the "a|b|c" list in @p body.
+void expand_alternatives(std::string_view body, std::string_view rest, Expansion& e)
+{
+    std::size_t i = 0;
+    while (i <= body.size()) {
+        auto bar = body.find('|', i);
+        if (bar == std::string_view::npos) {
+            bar = body.size();
+        }
+        expand_with_value(std::string(body.substr(i, bar - i)), rest, e);
+        i = bar + 1;
+    }
+}
+
+/// Expands the group whose '{' sits at @p open in @p pattern, and what
+/// follows it, for each of the group's values.
+void expand_group(std::string_view pattern, std::size_t open, Expansion& e)
+{
     auto close = pattern.find('}', open);
     assert(close != std::string_view::npos);
-    auto saved = prefix.size();
-    prefix.append(pattern.substr(0, open));
     auto body = pattern.substr(open + 1, close - open - 1);
     auto rest = pattern.substr(close + 1);
-
-    auto with_value = [&](std::string value) {
-        auto inner = prefix.size();
-        prefix.append(value);
-        groups.push_back(std::move(value));
-        expand(rest, def, read_only, prefix, groups, emit);
-        groups.pop_back();
-        prefix.resize(inner);
-    };
-
     auto dash = body.find('-');
     if ((body.find('|') == std::string_view::npos) && (dash != std::string_view::npos)) {
-        unsigned lo = 0, hi = 0;
-        std::from_chars(body.data(), body.data() + dash, lo);
-        std::from_chars(body.data() + dash + 1, body.data() + body.size(), hi);
-        for (unsigned v = lo; v <= hi; ++v) {
-            with_value(std::to_string(v));
-        }
+        expand_range(body, dash, rest, e);
     } else {
-        std::size_t i = 0;
-        while (i <= body.size()) {
-            auto bar = body.find('|', i);
-            if (bar == std::string_view::npos) {
-                bar = body.size();
-            }
-            with_value(std::string(body.substr(i, bar - i)));
-            i = bar + 1;
-        }
+        expand_alternatives(body, rest, e);
     }
-    prefix.resize(saved);
+}
+
+/// Emits every path @p pattern expands to, each after the prefix that
+/// @p e holds, and leaves that prefix as it found it.
+void expand(std::string_view pattern, Expansion& e)
+{
+    auto open = pattern.find('{');
+    auto saved = e.prefix.size();
+    if (open == std::string_view::npos) {
+        e.prefix.append(pattern);
+        e.emit(e.prefix, substitute(e.def, e.groups), e.read_only);
+    } else {
+        e.prefix.append(pattern.substr(0, open));
+        expand_group(pattern, open, e);
+    }
+    e.prefix.resize(saved);
 }
 
 struct Builder
@@ -127,9 +171,8 @@ struct Builder
 
     void add(std::string_view pattern, std::string_view def, bool read_only = false)
     {
-        std::string prefix;
-        std::vector<std::string> groups;
-        expand(pattern, def, read_only, prefix, groups, emit);
+        Expansion e{def, read_only, emit, {}, {}};
+        expand(pattern, e);
     }
 };
 
@@ -687,86 +730,163 @@ void append_describe_entry(std::string& out, GalaxyNamespace const& ns, ControlP
     out += "}";
 }
 
+/// The default value of @p p. Defaults are the folded live-dump values
+/// (galaxy_schema_ranges.inc); a null entry marks curated live drift,
+/// where the template's guide default stands.
+std::string default_value_of(GalaxyPoint const& p)
+{
+    auto const* alias_entry = find_alias_entry(p.path);
+    return alias_entry && alias_entry->def ? std::string(alias_entry->def) : p.default_value;
+}
+
+/// True when @p s is not empty and every character of it is one a plain
+/// decimal number is written with (no hex, no inf/nan).
+bool has_decimal_form(std::string const& s)
+{
+    bool numeric = !s.empty();
+    for (char c : s) {
+        if (((c < '0') || (c > '9')) && (c != '-') && (c != '+') && (c != '.') && (c != 'e') && (c != 'E')) {
+            numeric = false;
+            break;
+        }
+    }
+    return numeric;
+}
+
+/// The number @p s holds; nullopt when @p s is not a plain decimal
+/// number. Floating-point from_chars needs a newer macOS deployment
+/// target, so the form is validated by hand and strtod does the
+/// conversion.
+std::optional<double> numeric_default_of(std::string const& s)
+{
+    if (!has_decimal_form(s)) {
+        return std::nullopt;
+    }
+    char* end = nullptr;
+    double num = std::strtod(s.c_str(), &end);
+    if (end != (s.c_str() + s.size())) {
+        return std::nullopt;
+    }
+    return num;
+}
+
+/// Gives @p d the range and units of @p path. They come from the live
+/// device's describe metadata (galaxy_schema_ranges.inc, folded from
+/// captures/); a path with no entry keeps what @p d has.
+void apply_range(controlplane::ControlPointDesc& d, std::string_view path)
+{
+    if (auto const* range = find_range(path)) {
+        d.min = range->min;
+        d.max = range->max;
+        d.step = range->step;
+        d.multiplier = range->unit_multiplier;
+        d.units = range->unit_code;
+    }
+}
+
+/// The model's description of @p p, whose default value is
+/// @p default_value. A numeric default lands in the model's def field.
+controlplane::ControlPointDesc describe_point(GalaxyPoint const& p, std::string const& default_value)
+{
+    controlplane::ControlPointDesc d;
+    if (p.read_only) {
+        d.flags = controlplane::PointFlags::read_only;
+    }
+    if (auto const num = numeric_default_of(default_value)) {
+        d.def = *num;
+    }
+    apply_range(d, p.path);
+    return d;
+}
+
+/// The enum label table of @p path, empty for a point that is not
+/// enumerated.
+std::pair<char const* const*, std::uint16_t> enum_table_of(std::string_view path)
+{
+    if (auto const* en = find_enum(path)) {
+        return {en->labels, en->count};
+    }
+    return {nullptr, 0};
+}
+
+/// Maps @p path to @p h. Every path of the point table is distinct, so
+/// the mapping cannot fail.
+void map_new_path(controlplane::PathAdaptorBuilder& paths, std::string const& path, ControlPointId h)
+{
+    bool mapped = paths.map(path, h);
+    assert(mapped);
+    (void)mapped;
+}
+
+/// Adds @p p to the model and the paths under one new handle, and gives
+/// @p ns that handle's enum table, default and (still empty) description.
+void add_point(
+    GalaxyNamespace& ns, controlplane::ModelBuilder& model, controlplane::PathAdaptorBuilder& paths, GalaxyPoint const& p)
+{
+    auto const default_value = default_value_of(p);
+    auto const d = describe_point(p, default_value);
+    ns.enums.push_back(enum_table_of(p.path));
+    map_new_path(paths, p.path, model.add(d));
+    ns.defaults.push_back(default_value);
+    ns.descriptions.emplace_back();  // filled from the alias table by bind_aliases()
+}
+
+/// An empty namespace whose per-handle tables have room for @p count
+/// points.
+GalaxyNamespace namespace_with_room_for(std::size_t count)
+{
+    GalaxyNamespace ns;
+    ns.defaults.reserve(count);
+    ns.descriptions.reserve(count);
+    return ns;
+}
+
+/// Builds the model and the path adaptor of @p ns from @p points, one
+/// handle per point in table order.
+void add_points(GalaxyNamespace& ns, std::vector<GalaxyPoint> const& points)
+{
+    controlplane::ModelBuilder model;
+    controlplane::PathAdaptorBuilder paths(points.size());
+    for (auto const& p : points) {
+        add_point(ns, model, paths, p);
+    }
+    ns.model = model.build();
+    ns.adaptor = paths.build();
+}
+
+/// Binds the device's alias number @p alias (its item index) to our
+/// handle of the same path, and takes the alias table's verbatim
+/// human-readable name for that handle.
+void bind_alias(GalaxyNamespace& ns, std::size_t alias)
+{
+    auto h = ns.adaptor.resolve(GALAXY_ALIASES[alias].path);
+    assert(h.has_value());
+    ns.aliases[*h] = std::uint16_t(alias);
+    ns.alias_handles[alias] = *h;
+    ns.descriptions[*h] = GALAXY_ALIASES[alias].name;
+}
+
+/// Binds every alias number to a handle. GALAXY_ALIASES is the full
+/// namespace in alias order, so every path must resolve and each of the
+/// @p count handles must get exactly one alias.
+void bind_aliases(GalaxyNamespace& ns, std::size_t count)
+{
+    assert(std::size(GALAXY_ALIASES) == count);
+    ns.aliases.resize(count);
+    ns.alias_handles.resize(count);
+    for (std::size_t alias = 0; alias < std::size(GALAXY_ALIASES); ++alias) {
+        bind_alias(ns, alias);
+    }
+}
+
 }  // namespace
 
 GalaxyNamespace build_galaxy_816_namespace()
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+{
     auto points = galaxy_816_points();
-
-    GalaxyNamespace ns;
-    controlplane::ModelBuilder model;
-    controlplane::PathAdaptorBuilder paths(points.size());
-    ns.defaults.reserve(points.size());
-    ns.descriptions.reserve(points.size());
-
-    for (auto const& p : points) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
-        controlplane::ControlPointDesc d;
-        if (p.read_only) {
-            d.flags = controlplane::PointFlags::read_only;
-        }
-        // Defaults are the folded live-dump values (galaxy_schema_ranges.inc);
-        // a null entry marks curated live drift, where the template's guide
-        // default stands.
-        auto const* alias_entry = find_alias_entry(p.path);
-        std::string const default_value = alias_entry && alias_entry->def ? std::string(alias_entry->def) : p.default_value;
-        // Numeric defaults land in the model's def field. Floating-point
-        // from_chars needs a newer macOS deployment target, so validate the
-        // shape by hand (plain decimal only — no hex, no inf/nan) and let
-        // strtod do the conversion.
-        auto const& s = default_value;
-        bool numeric = !s.empty();
-        for (char c : s) {
-            if (((c < '0') || (c > '9')) && (c != '-') && (c != '+') && (c != '.') && (c != 'e') && (c != 'E')) {
-                numeric = false;
-                break;
-            }
-        }
-        if (numeric) {
-            char* end = nullptr;
-            double num = std::strtod(s.c_str(), &end);
-            if (end == (s.c_str() + s.size())) {
-                d.def = num;
-            }
-        }
-        // Ranges and units come from the live device's describe metadata
-        // (galaxy_schema_ranges.inc, folded from captures/).
-        if (auto const* range = find_range(p.path)) {
-            d.min = range->min;
-            d.max = range->max;
-            d.step = range->step;
-            d.multiplier = range->unit_multiplier;
-            d.units = range->unit_code;
-        }
-        if (auto const* en = find_enum(p.path)) {
-            ns.enums.push_back({en->labels, en->count});
-        } else {
-            ns.enums.push_back({nullptr, 0});
-        }
-        auto h = model.add(d);
-        bool mapped = paths.map(p.path, h);
-        assert(mapped);
-        (void)mapped;
-        ns.defaults.push_back(default_value);
-        ns.descriptions.emplace_back();  // filled from the alias table below
-    }
-
-    ns.model = model.build();
-    ns.adaptor = paths.build();
-
-    // Bind the device's alias numbers (its item indices) to our handles:
-    // GALAXY_ALIASES is the full namespace in alias order, so every path
-    // must resolve and every handle must get exactly one alias — and its
-    // verbatim human-readable name.
-    assert(std::size(GALAXY_ALIASES) == points.size());
-    ns.aliases.resize(points.size());
-    ns.alias_handles.resize(points.size());
-    for (std::size_t alias = 0; alias < std::size(GALAXY_ALIASES); ++alias) {
-        auto h = ns.adaptor.resolve(GALAXY_ALIASES[alias].path);
-        assert(h.has_value());
-        ns.aliases[*h] = std::uint16_t(alias);
-        ns.alias_handles[alias] = *h;
-        ns.descriptions[*h] = GALAXY_ALIASES[alias].name;
-    }
+    auto ns = namespace_with_room_for(points.size());
+    add_points(ns, points);
+    bind_aliases(ns, points.size());
     return ns;
 }
 

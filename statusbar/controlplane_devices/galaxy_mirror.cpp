@@ -14,11 +14,35 @@ using controlplane::ControlPointId;
 
 namespace {
 
+/// True when every character of @p value is one a plain decimal number
+/// is written with: a digit, a sign, a point or an exponent letter.
+bool has_only_decimal_characters(std::string const& value)
+{
+    for (char c : value) {
+        if (((c < '0') || (c > '9')) && (c != '-') && (c != '+') && (c != '.') && (c != 'e') && (c != 'E')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// The bit pattern of @p value read as a decimal number; nullopt when the
+/// number does not take up all of @p value.
+std::optional<std::uint64_t> decimal_bits(std::string const& value)
+{
+    char* end = nullptr;
+    double num = std::strtod(value.c_str(), &end);
+    if (end != (value.c_str() + value.size())) {
+        return std::nullopt;
+    }
+    return controlplane::value_bits(num);
+}
+
 /// Scalar encoding for the Instance's flat value array: booleans become
 /// 0/1, plain decimal numbers their bit pattern; anything else (strings,
 /// hex ids, dates) lives only in the mirror's string store.
 std::optional<std::uint64_t> scalar_bits(std::string const& value)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+{
     if (value == "true") {
         return controlplane::value_bits(1.0);
     }
@@ -28,17 +52,10 @@ std::optional<std::uint64_t> scalar_bits(std::string const& value)
     if (value.empty()) {
         return std::nullopt;
     }
-    for (char c : value) {
-        if (((c < '0') || (c > '9')) && (c != '-') && (c != '+') && (c != '.') && (c != 'e') && (c != 'E')) {
-            return std::nullopt;
-        }
-    }
-    char* end = nullptr;
-    double num = std::strtod(value.c_str(), &end);
-    if (end != (value.c_str() + value.size())) {
+    if (!has_only_decimal_characters(value)) {
         return std::nullopt;
     }
-    return controlplane::value_bits(num);
+    return decimal_bits(value);
 }
 
 }  // namespace
