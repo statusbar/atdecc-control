@@ -38,6 +38,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <string>
 
 using namespace statusbar;
@@ -132,14 +133,10 @@ int watch(GalaxyClient& client, NadiaMirror& mirror)
     }
 }
 
-}  // namespace
-
-int main(int argc, char** argv)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
-    if (argc < 2) {
-        return usage();
-    }
-    std::string host = argv[1];
+/// What the command line asked for.
+struct Options
+{
+    std::string host;
     std::uint16_t port = NADIA_ASCII_PORT;
     unsigned max = 64;
     bool do_discover = false;
@@ -147,60 +144,121 @@ int main(int argc, char** argv)
     std::string mode = "dump";
     std::string pattern;
     std::string set_value;
+};
 
-    for (int i = 2; i < argc; ++i) {
-        std::string arg = argv[i];
-        auto next = [&]() -> char const* {
-            if ((i + 1) >= argc) {
-                exit(usage());
-            }
-            return argv[++i];
-        };
-        if (arg == "--port") {
-            port = std::uint16_t(atoi(next()));
-        } else if (arg == "--max") {
-            max = unsigned(atoi(next()));
-        } else if (arg == "--shape") {
-            if (!parse_nadia_shape(next(), shape)) {
-                return usage();
-            }
-        } else if (arg == "--discover") {
-            do_discover = true;
-        } else if (arg == "--watch") {
-            mode = "watch";
-        } else if ((arg == "--get") || (arg == "--raw")) {
-            mode = arg.substr(2);
-            pattern = next();
-        } else if (arg == "--set") {
-            mode = "set";
-            pattern = next();
-            set_value = next();
-        } else {
-            return usage();
+/// The command line as it is read: its arguments and the index of the one
+/// in hand.
+struct Arguments
+{
+    int argc;
+    char** argv;
+    int at;
+
+    /// Moves to the next argument and returns it. A command line that
+    /// ends before it prints the usage text and exits.
+    char const* next()
+    {
+        if ((at + 1) >= argc) {
+            exit(usage());
+        }
+        return argv[++at];
+    }
+};
+
+/// Reads the option in hand, with the values it takes, into @p options;
+/// false for an option the tool does not know or a shape it cannot read.
+bool read_option(Arguments& args, Options& options)
+{
+    std::string arg = args.argv[args.at];
+    if (arg == "--port") {
+        options.port = std::uint16_t(atoi(args.next()));
+    } else if (arg == "--max") {
+        options.max = unsigned(atoi(args.next()));
+    } else if (arg == "--shape") {
+        if (!parse_nadia_shape(args.next(), options.shape)) {
+            return false;
+        }
+    } else if (arg == "--discover") {
+        options.do_discover = true;
+    } else if (arg == "--watch") {
+        options.mode = "watch";
+    } else if ((arg == "--get") || (arg == "--raw")) {
+        options.mode = arg.substr(2);
+        options.pattern = args.next();
+    } else if (arg == "--set") {
+        options.mode = "set";
+        options.pattern = args.next();
+        options.set_value = args.next();
+    } else {
+        return false;
+    }
+    return true;
+}
+
+/// Reads the whole command line, which names at least the host; nullopt
+/// when it holds something the tool cannot read.
+std::optional<Options> read_options(int argc, char** argv)
+{
+    Options options;
+    options.host = argv[1];
+    for (Arguments args{argc, argv, 2}; args.at < argc; ++args.at) {
+        if (!read_option(args, options)) {
+            return std::nullopt;
         }
     }
+    return options;
+}
 
-    GalaxyClient client;
-    if (!client.connect(host, port)) {
-        fprintf(stderr, "connect to %s:%u failed: %s\n", host.c_str(), port, client.error().c_str());
-        return 1;
+/// dump / watch: mirrors the namespace of the shape the command line
+/// gave, or of the shape the device answers to when asked to discover it.
+int run_mirror(GalaxyClient& client, Options const& options)
+{
+    NadiaShape shape = options.shape;
+    if (options.do_discover) {
+        shape = discover_nadia_shape(client, options.max, stderr);
     }
+    NadiaMirror mirror(build_nadia_namespace(shape));
+    return options.mode == "dump" ? dump_all(client, mirror) : watch(client, mirror);
+}
 
-    if ((mode == "dump") || (mode == "watch")) {
-        if (do_discover) {
-            shape = discover_nadia_shape(client, max, stderr);
-        }
-        NadiaMirror mirror(build_nadia_namespace(shape));
-        return mode == "dump" ? dump_all(client, mirror) : watch(client, mirror);
-    }
-    // get / set / raw: send one command, print the raw response.
-    std::string command = mode == "get" ? nadia_get(pattern)
-        : mode == "set"                 ? nadia_set(nadia_command_address(pattern), set_value)
-                                        : pattern + "\n";
+/// get / set / raw: sends one command and prints the raw response.
+int send_one_command(GalaxyClient& client, Options const& options)
+{
+    std::string command = options.mode == "get" ? nadia_get(options.pattern)
+        : options.mode == "set"                 ? nadia_set(nadia_command_address(options.pattern), options.set_value)
+                                                : options.pattern + "\n";
     if (!client.send(command)) {
         fprintf(stderr, "send failed: %s\n", client.error().c_str());
         return 1;
     }
     client.drain(1500, 30000, print_raw);
     return 0;
+}
+
+/// Runs the mode the command line chose over the connected @p client.
+int run_mode(GalaxyClient& client, Options const& options)
+{
+    if ((options.mode == "dump") || (options.mode == "watch")) {
+        return run_mirror(client, options);
+    }
+    return send_one_command(client, options);
+}
+
+}  // namespace
+
+int main(int argc, char** argv)
+{
+    if (argc < 2) {
+        return usage();
+    }
+    auto const options = read_options(argc, argv);
+    if (!options) {
+        return usage();
+    }
+    GalaxyClient client;
+    if (!client.connect(options->host, options->port)) {
+        fprintf(stderr, "connect to %s:%u failed: %s\n", options->host.c_str(), options->port, client.error().c_str());
+        return 1;
+    }
+    return run_mode(client, *options);
 }

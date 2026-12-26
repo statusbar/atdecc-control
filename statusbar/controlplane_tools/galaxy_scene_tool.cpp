@@ -75,8 +75,20 @@ bool is_scalar_point(GalaxyNamespace const& ns, ControlPointId h)
     return end == (def.c_str() + def.size());
 }
 
+/// Every scalar point of @p ns that can be written.
+Selector writable_scalars(GalaxyNamespace const& ns)
+{
+    Selector scalars(ns.size());
+    for (ControlPointId h = 0; h < ns.size(); ++h) {
+        if (is_scalar_point(ns, h) && (!ns.model->read_only(h))) {
+            scalars.set(h);
+        }
+    }
+    return scalars;
+}
+
 Selector select_patterns(GalaxyNamespace const& ns, std::vector<std::string> const& patterns)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+{
     Selector out(ns.size());
     if (patterns.empty()) {
         out.set_all();
@@ -85,13 +97,7 @@ Selector select_patterns(GalaxyNamespace const& ns, std::vector<std::string> con
         out |= ns.resolve_selection(p);
     }
     // Writable scalars only.
-    Selector scalars(ns.size());
-    for (ControlPointId h = 0; h < ns.size(); ++h) {
-        if (is_scalar_point(ns, h) && (!ns.model->read_only(h))) {
-            scalars.set(h);
-        }
-    }
-    out &= scalars;
+    out &= writable_scalars(ns);
     return out;
 }
 
@@ -144,76 +150,189 @@ std::string format_for_device(GalaxyNamespace const& ns, ControlPointId h, doubl
     return buf;
 }
 
-}  // namespace
-
-int main(int argc, char** argv)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
-    if (argc < 3) {
-        return usage();
-    }
-    std::string mode = argv[1];
-    std::string scene_path = argv[2];
+/// What the command line asked for.
+struct Options
+{
+    std::string mode;
+    std::string scene_path;
     std::string host;
     std::vector<std::string> patterns;
+};
+
+/// Reads the command line, which names at least the mode and the scene
+/// file; what follows is "--host <h>" or a pattern.
+Options read_options(int argc, char** argv)
+{
+    Options options;
+    options.mode = argv[1];
+    options.scene_path = argv[2];
     for (int i = 3; i < argc; ++i) {
         if ((std::string(argv[i]) == "--host") && ((i + 1) < argc)) {
-            host = argv[++i];
+            options.host = argv[++i];
         } else {
-            patterns.emplace_back(argv[i]);
+            options.patterns.emplace_back(argv[i]);
         }
     }
+    return options;
+}
 
-    auto ns = build_galaxy_816_namespace();
-
-    if (mode == "--author") {
-        // A virtual entity seeded from the schema defaults — offline
-        // authoring with no device present (PLAN §6.4).
-        Instance virt(ns.model, Role::entity);
-        for (ControlPointId h = 0; h < ns.size(); ++h) {
-            if (is_scalar_point(ns, h)) {
-                auto const& def = ns.defaults[h];
-                double v = def == "true" ? 1.0 : def == "false" ? 0.0 : std::strtod(def.c_str(), nullptr);
-                virt.set_local(h, value_bits(v), 0);
-            }
+/// Sets every scalar point of @p virt to its schema default.
+void seed_from_defaults(Instance& virt, GalaxyNamespace const& ns)
+{
+    for (ControlPointId h = 0; h < ns.size(); ++h) {
+        if (is_scalar_point(ns, h)) {
+            auto const& def = ns.defaults[h];
+            double v = def == "true" ? 1.0 : def == "false" ? 0.0 : std::strtod(def.c_str(), nullptr);
+            virt.set_local(h, value_bits(v), 0);
         }
-        auto mask = select_patterns(ns, patterns);
-        auto scene = capture_scene(virt, mask, scene_path);
-        if (!write_text_file(scene_path, scene_to_text(scene, ns.adaptor, "galaxy-816"))) {
-            fprintf(stderr, "cannot write %s\n", scene_path.c_str());
-            return 1;
-        }
-        printf("%s: %zu points authored from defaults\n", scene_path.c_str(), mask.count());
-        return 0;
     }
+}
 
-    std::string text;
-    if ((mode != "--capture") && (!read_text_file(scene_path, text))) {
-        fprintf(stderr, "cannot read %s\n", scene_path.c_str());
+/// Captures the points of @p mask from @p instance and writes them to the
+/// scene file; false, after saying so, when the file cannot be written.
+bool save_scene(GalaxyNamespace const& ns, Instance const& instance, Selector const& mask, std::string const& scene_path)
+{
+    auto scene = capture_scene(instance, mask, scene_path);
+    if (!write_text_file(scene_path, scene_to_text(scene, ns.adaptor, "galaxy-816"))) {
+        fprintf(stderr, "cannot write %s\n", scene_path.c_str());
+        return false;
+    }
+    return true;
+}
+
+/// --author: a virtual entity seeded from the schema defaults, offline
+/// authoring with no device present (PLAN §6.4).
+int author_scene(GalaxyNamespace const& ns, Options const& options)
+{
+    Instance virt(ns.model, Role::entity);
+    seed_from_defaults(virt, ns);
+    auto mask = select_patterns(ns, options.patterns);
+    if (!save_scene(ns, virt, mask, options.scene_path)) {
         return 1;
     }
+    printf("%s: %zu points authored from defaults\n", options.scene_path.c_str(), mask.count());
+    return 0;
+}
 
-    if (mode == "--validate") {
-        auto resolved = scene_from_text(text, ns.adaptor);
-        printf(
-            "scene '%s' (model %s): %zu matched, %zu missing, %zu unmatched\n",
-            resolved.scene.name.c_str(),
-            resolved.model_id.empty() ? "-" : resolved.model_id.c_str(),
-            resolved.matched,
-            resolved.missing.size(),
-            ns.size() - resolved.matched);
-        for (auto const& m : resolved.missing) {
-            printf("missing: %s\n", m.c_str());
-        }
-        return resolved.missing.empty() ? 0 : 1;
+/// --validate: says how much of the scene @p text this model resolves.
+int validate_scene(GalaxyNamespace const& ns, std::string const& text)
+{
+    auto resolved = scene_from_text(text, ns.adaptor);
+    printf(
+        "scene '%s' (model %s): %zu matched, %zu missing, %zu unmatched\n",
+        resolved.scene.name.c_str(),
+        resolved.model_id.empty() ? "-" : resolved.model_id.c_str(),
+        resolved.matched,
+        resolved.missing.size(),
+        ns.size() - resolved.matched);
+    for (auto const& m : resolved.missing) {
+        printf("missing: %s\n", m.c_str());
     }
+    return resolved.missing.empty() ? 0 : 1;
+}
 
-    // Live modes.
-    if (host.empty()) {
+/// --capture: writes the selected points the live device reported.
+int capture_live(GalaxyMirror const& mirror, Options const& options)
+{
+    auto mask = select_patterns(mirror.ns(), options.patterns);
+    mask &= mirror.reported();
+    if (!save_scene(mirror.ns(), mirror.instance(), mask, options.scene_path)) {
+        return 1;
+    }
+    printf("%s: %zu live points captured\n", options.scene_path.c_str(), mask.count());
+    return 0;
+}
+
+/// --diff: prints every scene point whose live value differs.
+int print_drift(GalaxyMirror const& mirror, SceneResolution const& resolved, Selector const& drift)
+{
+    auto const& ns = mirror.ns();
+    drift.for_each_set([&](ControlPointId h) {
+        printf(
+            "%s\tscene=%s\tlive=%s\n",
+            ns.adaptor.address_of(h).c_str(),
+            format_for_device(ns, h, value_double(resolved.scene.values[h])).c_str(),
+            mirror.reported().test(h) ? mirror.value_of(h).c_str() : "<unreported>");
+    });
+    fprintf(
+        stderr,
+        "%zu of %zu scene points differ; %zu missing from this model\n",
+        drift.count(),
+        resolved.matched,
+        resolved.missing.size());
+    return 0;
+}
+
+/// Sets every point of @p drift on the device to its scene value; returns
+/// how many sets were sent.
+std::size_t send_scene_values(
+    GalaxyClient& client, GalaxyNamespace const& ns, SceneResolution const& resolved, Selector const& drift)
+{
+    std::size_t sent = 0;
+    drift.for_each_set([&](ControlPointId h) {
+        auto value = format_for_device(ns, h, value_double(resolved.scene.values[h]));
+        if (client.send(galaxy_set(ns.adaptor.address_of(h), value))) {
+            ++sent;
+        }
+    });
+    return sent;
+}
+
+/// Lets the device settle after a recall, then re-requests its state.
+bool reread_after_recall(GalaxyClient& client, GalaxyMirror& mirror)
+{
+    // The device does not echo sets back on the setting connection,
+    // and applies sets asynchronously — an immediate re-read can still
+    // serve pre-set values (both verified live, Q1 fw 2.10.0). Let the
+    // device settle, then re-request state for the residual diff.
+    (void)client.poll_lines(750, [](std::string_view) {});
+    return dump_live(client, mirror);
+}
+
+/// --recall: sends the scene values that differ, then says what still
+/// differs.
+int recall_scene_live(GalaxyClient& client, GalaxyMirror& mirror, SceneResolution const& resolved, Selector const& drift)
+{
+    auto const sent = send_scene_values(client, mirror.ns(), resolved, drift);
+    if (!reread_after_recall(client, mirror)) {
+        fprintf(stderr, "post-recall state request failed: %s\n", client.error().c_str());
+        return 1;
+    }
+    auto remaining = diff_scene(mirror.instance(), resolved.scene);
+    printf("recalled %zu points; %zu still differ (device clamps or rejects)\n", sent, remaining.count());
+    for (auto const& m : resolved.missing) {
+        printf("missing: %s\n", m.c_str());
+    }
+    return 0;
+}
+
+/// Runs the live mode the command line chose, over a mirror that already
+/// holds the device's state.
+int run_live_mode(Options const& options, std::string const& text, GalaxyClient& client, GalaxyMirror& mirror)
+{
+    if (options.mode == "--capture") {
+        return capture_live(mirror, options);
+    }
+    auto resolved = scene_from_text(text, mirror.ns().adaptor);
+    auto drift = diff_scene(mirror.instance(), resolved.scene);
+    if (options.mode == "--diff") {
+        return print_drift(mirror, resolved, drift);
+    }
+    if (options.mode == "--recall") {
+        return recall_scene_live(client, mirror, resolved, drift);
+    }
+    return usage();
+}
+
+/// The live modes: connects, reads the device's state, runs the mode.
+int run_live(GalaxyNamespace const& ns, Options const& options, std::string const& text)
+{
+    if (options.host.empty()) {
         return usage();
     }
     GalaxyClient client;
-    if (!client.connect(host)) {
-        fprintf(stderr, "connect to %s failed: %s\n", host.c_str(), client.error().c_str());
+    if (!client.connect(options.host)) {
+        fprintf(stderr, "connect to %s failed: %s\n", options.host.c_str(), client.error().c_str());
         return 1;
     }
     GalaxyMirror mirror(ns);
@@ -221,63 +340,35 @@ int main(int argc, char** argv)
         fprintf(stderr, "state request failed: %s\n", client.error().c_str());
         return 1;
     }
+    return run_live_mode(options, text, client, mirror);
+}
 
-    if (mode == "--capture") {
-        auto mask = select_patterns(ns, patterns);
-        mask &= mirror.reported();
-        auto scene = capture_scene(mirror.instance(), mask, scene_path);
-        if (!write_text_file(scene_path, scene_to_text(scene, ns.adaptor, "galaxy-816"))) {
-            fprintf(stderr, "cannot write %s\n", scene_path.c_str());
-            return 1;
-        }
-        printf("%s: %zu live points captured\n", scene_path.c_str(), mask.count());
-        return 0;
+/// Every mode but --author: reads the scene file, except to capture, and
+/// runs the mode.
+int run_with_scene_file(GalaxyNamespace const& ns, Options const& options)
+{
+    std::string text;
+    if ((options.mode != "--capture") && (!read_text_file(options.scene_path, text))) {
+        fprintf(stderr, "cannot read %s\n", options.scene_path.c_str());
+        return 1;
     }
-
-    auto resolved = scene_from_text(text, ns.adaptor);
-    auto drift = diff_scene(mirror.instance(), resolved.scene);
-
-    if (mode == "--diff") {
-        drift.for_each_set([&](ControlPointId h) {
-            printf(
-                "%s\tscene=%s\tlive=%s\n",
-                ns.adaptor.address_of(h).c_str(),
-                format_for_device(ns, h, value_double(resolved.scene.values[h])).c_str(),
-                mirror.reported().test(h) ? mirror.value_of(h).c_str() : "<unreported>");
-        });
-        fprintf(
-            stderr,
-            "%zu of %zu scene points differ; %zu missing from this model\n",
-            drift.count(),
-            resolved.matched,
-            resolved.missing.size());
-        return 0;
+    if (options.mode == "--validate") {
+        return validate_scene(ns, text);
     }
+    return run_live(ns, options, text);
+}
 
-    if (mode == "--recall") {
-        std::size_t sent = 0;
-        drift.for_each_set([&](ControlPointId h) {
-            auto value = format_for_device(ns, h, value_double(resolved.scene.values[h]));
-            if (client.send(galaxy_set(ns.adaptor.address_of(h), value))) {
-                ++sent;
-            }
-        });
-        // The device does not echo sets back on the setting connection,
-        // and applies sets asynchronously — an immediate re-read can still
-        // serve pre-set values (both verified live, Q1 fw 2.10.0). Let the
-        // device settle, then re-request state for the residual diff.
-        (void)client.poll_lines(750, [](std::string_view) {});
-        if (!dump_live(client, mirror)) {
-            fprintf(stderr, "post-recall state request failed: %s\n", client.error().c_str());
-            return 1;
-        }
-        auto remaining = diff_scene(mirror.instance(), resolved.scene);
-        printf("recalled %zu points; %zu still differ (device clamps or rejects)\n", sent, remaining.count());
-        for (auto const& m : resolved.missing) {
-            printf("missing: %s\n", m.c_str());
-        }
-        return 0;
+}  // namespace
+
+int main(int argc, char** argv)
+{
+    if (argc < 3) {
+        return usage();
     }
-
-    return usage();
+    auto const options = read_options(argc, argv);
+    auto ns = build_galaxy_816_namespace();
+    if (options.mode == "--author") {
+        return author_scene(ns, options);
+    }
+    return run_with_scene_file(ns, options);
 }

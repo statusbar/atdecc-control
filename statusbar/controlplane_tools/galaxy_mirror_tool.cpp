@@ -25,6 +25,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <string>
 
 using namespace statusbar;
@@ -121,65 +122,114 @@ int watch(GalaxyClient& client, GalaxyMirror& mirror, std::string const& pattern
     }
 }
 
-}  // namespace
-
-int main(int argc, char** argv)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
-    if (argc < 2) {
-        return usage();
-    }
-    std::string host = argv[1];
+/// What the command line asked for.
+struct Options
+{
+    std::string host;
     std::uint16_t port = GALAXY_ASCII_PORT;
     unsigned throttle_ms = 100;
     std::string mode = "dump";
     std::string pattern;
     std::string set_value;
+};
 
-    for (int i = 2; i < argc; ++i) {
-        std::string arg = argv[i];
-        auto next = [&]() -> char const* {
-            if ((i + 1) >= argc) {
-                exit(usage());
-            }
-            return argv[++i];
-        };
-        if (arg == "--port") {
-            port = std::uint16_t(atoi(next()));
-        } else if (arg == "--throttle") {
-            throttle_ms = unsigned(atoi(next()));
-        } else if ((arg == "--watch") || (arg == "--describe") || (arg == "--get")) {
-            mode = arg.substr(2);
-            pattern = next();
-        } else if (arg == "--set") {
-            mode = "set";
-            pattern = next();
-            set_value = next();
-        } else {
-            return usage();
+/// The command line as it is read: its arguments and the index of the one
+/// in hand.
+struct Arguments
+{
+    int argc;
+    char** argv;
+    int at;
+
+    /// Moves to the next argument and returns it. A command line that
+    /// ends before it prints the usage text and exits.
+    char const* next()
+    {
+        if ((at + 1) >= argc) {
+            exit(usage());
+        }
+        return argv[++at];
+    }
+};
+
+/// Reads the option in hand, with the values it takes, into @p options;
+/// false for an option the tool does not know.
+bool read_option(Arguments& args, Options& options)
+{
+    std::string arg = args.argv[args.at];
+    if (arg == "--port") {
+        options.port = std::uint16_t(atoi(args.next()));
+    } else if (arg == "--throttle") {
+        options.throttle_ms = unsigned(atoi(args.next()));
+    } else if ((arg == "--watch") || (arg == "--describe") || (arg == "--get")) {
+        options.mode = arg.substr(2);
+        options.pattern = args.next();
+    } else if (arg == "--set") {
+        options.mode = "set";
+        options.pattern = args.next();
+        options.set_value = args.next();
+    } else {
+        return false;
+    }
+    return true;
+}
+
+/// Reads the whole command line, which names at least the host; nullopt
+/// when it holds an option the tool does not know.
+std::optional<Options> read_options(int argc, char** argv)
+{
+    Options options;
+    options.host = argv[1];
+    for (Arguments args{argc, argv, 2}; args.at < argc; ++args.at) {
+        if (!read_option(args, options)) {
+            return std::nullopt;
         }
     }
+    return options;
+}
 
-    GalaxyClient client;
-    if (!client.connect(host, port)) {
-        fprintf(stderr, "connect to %s:%u failed: %s\n", host.c_str(), port, client.error().c_str());
-        return 1;
-    }
-
-    GalaxyMirror mirror;
-    if (mode == "dump") {
-        return dump_all(client, mirror);
-    }
-    if (mode == "watch") {
-        return watch(client, mirror, pattern, throttle_ms);
-    }
-    // describe / get / set: send one command, print the raw response.
-    std::string command = mode == "describe" ? galaxy_describe(pattern)
-        : mode == "get"                      ? galaxy_get(pattern)
-                                             : galaxy_set(pattern, set_value);
+/// describe / get / set: sends one command and prints the raw response.
+int send_one_command(GalaxyClient& client, Options const& options)
+{
+    std::string command = options.mode == "describe" ? galaxy_describe(options.pattern)
+        : options.mode == "get"                      ? galaxy_get(options.pattern)
+                                                     : galaxy_set(options.pattern, options.set_value);
     if (!client.send(command)) {
         fprintf(stderr, "send failed: %s\n", client.error().c_str());
         return 1;
     }
     client.drain(1500, 30000, print_raw);
     return 0;
+}
+
+/// Runs the mode the command line chose over the connected @p client.
+int run_mode(GalaxyClient& client, Options const& options)
+{
+    GalaxyMirror mirror;
+    if (options.mode == "dump") {
+        return dump_all(client, mirror);
+    }
+    if (options.mode == "watch") {
+        return watch(client, mirror, options.pattern, options.throttle_ms);
+    }
+    return send_one_command(client, options);
+}
+
+}  // namespace
+
+int main(int argc, char** argv)
+{
+    if (argc < 2) {
+        return usage();
+    }
+    auto const options = read_options(argc, argv);
+    if (!options) {
+        return usage();
+    }
+    GalaxyClient client;
+    if (!client.connect(options->host, options->port)) {
+        fprintf(stderr, "connect to %s:%u failed: %s\n", options->host.c_str(), options->port, client.error().c_str());
+        return 1;
+    }
+    return run_mode(client, *options);
 }
