@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <expected>
 #include <format>
 #include <utility>
 
@@ -40,6 +41,16 @@ auto ipv6_socket_takes_ipv4() -> bool
         ::close(fd);
     }
     return asked && (v6only == 0);
+}
+
+/// An action of @p kind on descriptor @p desc_index of @p entity_id.
+auto action_on(ControllerActionKind const kind, Eui64 const& entity_id, std::uint16_t const desc_index) -> ControllerAction
+{
+    ControllerAction action{};
+    action.kind = kind;
+    action.request.talker_entity_id = entity_id;
+    action.request.desc_index = desc_index;
+    return action;
 }
 
 }  // namespace
@@ -235,17 +246,13 @@ void WidgetBridge::start_control_sweep(EntityWidgets& entity)
 
 void WidgetBridge::pump_control_sweeps(std::int64_t now_ns)
 {
-    for (auto& [entity_id, entity] : entities_) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+    for (auto& [entity_id, entity] : entities_) {
         if ((entity.sweep_in_flight >= 0) || entity.sweep_queue.empty()) {
             continue;
         }
         entity.sweep_in_flight = entity.sweep_queue.front();
         entity.sweep_queue.pop_front();
-        ControllerAction action{};
-        action.kind = ControllerActionKind::GetControl;
-        action.request.talker_entity_id = entity_id;
-        action.request.desc_index = std::uint16_t(entity.sweep_in_flight);
-        ctrl_.dispatch(action, now_ns);
+        ctrl_.dispatch(action_on(ControllerActionKind::GetControl, entity_id, std::uint16_t(entity.sweep_in_flight)), now_ns);
     }
 }
 
@@ -274,203 +281,191 @@ void WidgetBridge::follow_control_knowledge(ControllerEvent const& event, std::i
 
 void WidgetBridge::route_event(ControllerEvent const& event, std::int64_t now_ns)
 {
-    if (auto const* completed =
-            std::get_if<CommandCompletedEvent>(&event)) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
-        if (completed->command_type == AEM_COMMAND_GET_AVB_INFO) {
-            if (completed->ok()) {
-                handle_avb_info_response(completed->entity_id, completed->response);
-            }
-            return;
-        }
-        if (completed->command_type == AEM_COMMAND_READ_DESCRIPTOR) {
-            if (completed->ok()) {
-                handle_interface_descriptor_response(completed->entity_id, completed->response);
-            }
-            return;
-        }
-        if ((completed->command_type == AEM_COMMAND_GET_SIGNAL_SELECTOR) ||
-            (completed->command_type == AEM_COMMAND_SET_SIGNAL_SELECTOR)) {
-            if (completed->ok()) {
-                handle_selector_response(completed->entity_id, completed->response);
-            }
-            return;
-        }
-        if ((completed->command_type == AEM_COMMAND_GET_MATRIX) || (completed->command_type == AEM_COMMAND_SET_MATRIX)) {
-            if (completed->ok()) {
-                handle_matrix_response(
-                    completed->entity_id, completed->response, completed->command_type == AEM_COMMAND_GET_MATRIX);
-            }
-            return;
-        }
-        if ((completed->command_type == AEM_COMMAND_REGISTER_UNSOLICITED_NOTIFICATION) && completed->ok()) {
-            // Registration confirmed: every later change arrives as an
-            // unsolicited push, so grids re-read NOW form a consistent
-            // snapshot. (The build-time load can race a freshly started
-            // entity that is still applying its own initial state — seen
-            // live against the proxy mid-dump.)
-            auto const entity_it = entities_.find(completed->entity_id);
-            if (entity_it != entities_.end()) {
-                for (auto& w : entity_it->second.widgets) {
-                    if (w.is_matrix) {
-                        w.grid_next_row = 0;
-                        w.grid_loaded = false;
-                        request_matrix_chunk(completed->entity_id, w, now_ns);
-                    }
-                }
-                // ...and sweep every control's live value the same way.
-                start_control_sweep(entity_it->second);
-                // ...and read each AVB interface's live gPTP state, plus
-                // the descriptor itself: a proxy mirrors its gPTP port
-                // fields in after it starts advertising, so the crawl's
-                // copy may be the pre-mirror one.
-                for (auto& iface : entity_it->second.interfaces) {
-                    request_avb_info(completed->entity_id, iface, now_ns);
-                    request_interface_descriptor(completed->entity_id, iface, now_ns);
-                }
-            }
-            return;
-        }
-        if ((completed->command_type == AEM_COMMAND_SET_NAME) && completed->ok()) {
-            handle_name_response(completed->entity_id, completed->response);
-            return;
-        }
-        if ((completed->command_type != AEM_COMMAND_GET_CONTROL) && (completed->command_type != AEM_COMMAND_SET_CONTROL)) {
-            return;
-        }
-        if (completed->command_type == AEM_COMMAND_GET_CONTROL) {
-            // Sweep bookkeeping. A successful response names its control
-            // in the payload header; a failure names nothing, so with one
-            // in flight the awaited index is retried (bounded) or dropped.
-            auto const entity_it = entities_.find(completed->entity_id);
-            if ((entity_it != entities_.end()) && (entity_it->second.sweep_in_flight >= 0)) {
-                auto& entity = entity_it->second;
-                if (completed->ok() && (completed->response.size() >= AemControlPayloadHeader::LENGTH)) {
-                    AemControlPayloadHeader hdr{};
-                    span_load(hdr, make_const_span(completed->response).first(AemControlPayloadHeader::LENGTH));
-                    if (hdr.descriptor_index.get() == std::uint16_t(entity.sweep_in_flight)) {
-                        entity.sweep_in_flight = -1;
-                        entity.sweep_retries = 0;
-                    }
-                } else if (!completed->ok()) {
-                    ++entity.sweep_retries;
-                    if (entity.sweep_retries >= 3) {
-                        entity.sweep_in_flight = -1;  // give this control up
-                        entity.sweep_retries = 0;
-                    } else {
-                        entity.sweep_queue.push_front(std::uint16_t(entity.sweep_in_flight));
-                        entity.sweep_in_flight = -1;
-                    }
-                }
-            }
-        }
-        if (completed->ok()) {
-            handle_control_response(
-                completed->entity_id,
-                completed->aem_status,
-                completed->response,
-                completed->command_type == AEM_COMMAND_GET_CONTROL ? ValueSource::get_result : ValueSource::set_echo);
-        } else {
-            // A refused or lost SET/GET: tell the clients which control so a
-            // widget can snap back to its confirmed state.
-            std::int64_t control_index = -1;
-            if (completed->response.size() >= AemControlPayloadHeader::LENGTH) {
-                AemControlPayloadHeader hdr{};
-                span_load(hdr, make_const_span(completed->response).first(AemControlPayloadHeader::LENGTH));
-                control_index = hdr.descriptor_index.get();
-                // The error is the answer a client refresh gets.
-                auto const entity_it = entities_.find(completed->entity_id);
-                if (entity_it != entities_.end()) {
-                    if (auto* const spec = entity_it->second.find(hdr.descriptor_index.get()); spec != nullptr) {
-                        spec->refresh_pending = false;
-                    }
-                }
-            }
-            char const* const reason = completed->delivery == atdecc::AemCommandDelivery::Responded ? "rejected" : "unreachable";
-            broadcast(message_error(reason, completed->entity_id, control_index));
-        }
+    if (auto const* completed = std::get_if<CommandCompletedEvent>(&event)) {
+        route_completed(*completed, now_ns);
         return;
     }
-    if (auto const* unsolicited =
-            std::get_if<UnsolicitedEvent>(&event)) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
-        // A control's value changed at the entity. IEEE 1722.1-2021 7.5.2: the notification is a
-        // SET_CONTROL response, and "If the object, such as a CONTROL, is read only then the GET version
-        // of the response is sent": a reading the entity measures comes as GET_CONTROL. The two carry
-        // the control and its values alike.
-        bool const control_changed =
-            (unsolicited->command_type == AEM_COMMAND_SET_CONTROL) || (unsolicited->command_type == AEM_COMMAND_GET_CONTROL);
-        if (control_changed && (unsolicited->aem_status == AEM_STATUS_SUCCESS)) {
-            handle_control_response(
-                unsolicited->entity_id, unsolicited->aem_status, unsolicited->response, ValueSource::unsolicited);
-        }
-        if ((unsolicited->command_type == AEM_COMMAND_SET_SIGNAL_SELECTOR) && (unsolicited->aem_status == AEM_STATUS_SUCCESS)) {
-            handle_selector_response(unsolicited->entity_id, unsolicited->response);
-        }
-        if ((unsolicited->command_type == AEM_COMMAND_SET_MATRIX) && (unsolicited->aem_status == AEM_STATUS_SUCCESS)) {
-            handle_matrix_response(unsolicited->entity_id, unsolicited->response, false);
-        }
-        if ((unsolicited->command_type == AEM_COMMAND_SET_NAME) && (unsolicited->aem_status == AEM_STATUS_SUCCESS)) {
-            handle_name_response(unsolicited->entity_id, unsolicited->response);
-        }
-        if ((unsolicited->command_type == AEM_COMMAND_GET_AVB_INFO) && (unsolicited->aem_status == AEM_STATUS_SUCCESS)) {
-            handle_avb_info_response(unsolicited->entity_id, unsolicited->response);
-            // An entity that pushes its AVB info may have changed the
-            // descriptor's gPTP fields with it (the proxies do, when their
-            // mirror reads the device): re-read it.
-            auto const entity_it = entities_.find(unsolicited->entity_id);
-            if ((entity_it != entities_.end()) && (unsolicited->response.size() >= AemAvbInfoPayload::LENGTH)) {
-                AemAvbInfoPayload p{};
-                span_load(p, make_const_span(unsolicited->response).first(AemAvbInfoPayload::LENGTH));
-                auto const index = p.descriptor_index.get();
-                for (auto const& iface : entity_it->second.interfaces) {
-                    if (iface.index == index) {
-                        request_interface_descriptor(unsolicited->entity_id, iface, now_ns);
-                    }
-                }
-            }
-        }
+    if (auto const* unsolicited = std::get_if<UnsolicitedEvent>(&event)) {
+        route_unsolicited(*unsolicited, now_ns);
         return;
     }
 }
 
-void WidgetBridge::handle_control_response(
-    Eui64 const& entity_id, std::uint8_t aem_status, std::span<std::uint8_t const> response, ValueSource source)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
-    (void)aem_status;
-    if (response.size() < AemControlPayloadHeader::LENGTH) {
+auto WidgetBridge::route_state_answer(CommandCompletedEvent const& completed) -> bool
+{
+    if (completed.command_type == AEM_COMMAND_GET_AVB_INFO) {
+        if (completed.ok()) {
+            handle_avb_info_response(completed.entity_id, completed.response);
+        }
+        return true;
+    }
+    if (completed.command_type == AEM_COMMAND_READ_DESCRIPTOR) {
+        if (completed.ok()) {
+            handle_interface_descriptor_response(completed.entity_id, completed.response);
+        }
+        return true;
+    }
+    if ((completed.command_type == AEM_COMMAND_GET_SIGNAL_SELECTOR) ||
+        (completed.command_type == AEM_COMMAND_SET_SIGNAL_SELECTOR)) {
+        if (completed.ok()) {
+            handle_selector_response(completed.entity_id, completed.response);
+        }
+        return true;
+    }
+    if ((completed.command_type == AEM_COMMAND_GET_MATRIX) || (completed.command_type == AEM_COMMAND_SET_MATRIX)) {
+        if (completed.ok()) {
+            handle_matrix_response(completed.entity_id, completed.response, completed.command_type == AEM_COMMAND_GET_MATRIX);
+        }
+        return true;
+    }
+    return false;
+}
+
+void WidgetBridge::route_completed(CommandCompletedEvent const& completed, std::int64_t now_ns)
+{
+    if (route_state_answer(completed)) {
         return;
     }
-    AemControlPayloadHeader hdr{};
-    span_load(hdr, response.first(AemControlPayloadHeader::LENGTH));
-    if (hdr.descriptor_type.get() != DESCRIPTOR_CONTROL) {
+    if ((completed.command_type == AEM_COMMAND_REGISTER_UNSOLICITED_NOTIFICATION) && completed.ok()) {
+        reread_after_registration(completed.entity_id, now_ns);
         return;
     }
+    if ((completed.command_type == AEM_COMMAND_SET_NAME) && completed.ok()) {
+        handle_name_response(completed.entity_id, completed.response);
+        return;
+    }
+    if ((completed.command_type != AEM_COMMAND_GET_CONTROL) && (completed.command_type != AEM_COMMAND_SET_CONTROL)) {
+        return;
+    }
+    if (completed.command_type == AEM_COMMAND_GET_CONTROL) {
+        follow_sweep(completed);
+    }
+    route_control_answer(completed);
+}
+
+void WidgetBridge::reread_after_registration(Eui64 const& entity_id, std::int64_t const now_ns)
+{
+    // Registration confirmed: every later change arrives as an
+    // unsolicited push, so grids re-read NOW form a consistent
+    // snapshot. (The build-time load can race a freshly started
+    // entity that is still applying its own initial state — seen
+    // live against the proxy mid-dump.)
     auto const entity_it = entities_.find(entity_id);
-    if (entity_it == entities_.end()) {
-        return;
+    if (entity_it != entities_.end()) {
+        for (auto& w : entity_it->second.widgets) {
+            if (w.is_matrix) {
+                w.grid_next_row = 0;
+                w.grid_loaded = false;
+                request_matrix_chunk(entity_id, w, now_ns);
+            }
+        }
+        // ...and sweep every control's live value the same way.
+        start_control_sweep(entity_it->second);
+        // ...and read each AVB interface's live gPTP state, plus
+        // the descriptor itself: a proxy mirrors its gPTP port
+        // fields in after it starts advertising, so the crawl's
+        // copy may be the pre-mirror one.
+        for (auto& iface : entity_it->second.interfaces) {
+            request_avb_info(entity_id, iface, now_ns);
+            request_interface_descriptor(entity_id, iface, now_ns);
+        }
     }
-    auto* const spec = entity_it->second.find(hdr.descriptor_index.get());
-    if (spec == nullptr) {
-        return;
+}
+
+void WidgetBridge::follow_sweep(CommandCompletedEvent const& completed)
+{
+    // Sweep bookkeeping. A successful response names its control
+    // in the payload header; a failure names nothing, so with one
+    // in flight the awaited index is retried (bounded) or dropped.
+    auto const entity_it = entities_.find(completed.entity_id);
+    if ((entity_it != entities_.end()) && (entity_it->second.sweep_in_flight >= 0)) {
+        auto& entity = entity_it->second;
+        if (completed.ok() && (completed.response.size() >= AemControlPayloadHeader::LENGTH)) {
+            AemControlPayloadHeader hdr{};
+            span_load(hdr, make_const_span(completed.response).first(AemControlPayloadHeader::LENGTH));
+            if (hdr.descriptor_index.get() == std::uint16_t(entity.sweep_in_flight)) {
+                entity.sweep_in_flight = -1;
+                entity.sweep_retries = 0;
+            }
+        } else if (!completed.ok()) {
+            ++entity.sweep_retries;
+            if (entity.sweep_retries >= 3) {
+                entity.sweep_in_flight = -1;  // give this control up
+                entity.sweep_retries = 0;
+            } else {
+                entity.sweep_queue.push_front(std::uint16_t(entity.sweep_in_flight));
+                entity.sweep_in_flight = -1;
+            }
+        }
     }
-    auto const values = decode_control_values(spec->descriptor, response.subspan(AemControlPayloadHeader::LENGTH));
-    if (!values.has_value()) {
-        return;
+}
+
+void WidgetBridge::route_control_answer(CommandCompletedEvent const& completed)
+{
+    if (completed.ok()) {
+        handle_control_response(
+            completed.entity_id,
+            completed.aem_status,
+            completed.response,
+            completed.command_type == AEM_COMMAND_GET_CONTROL ? ValueSource::get_result : ValueSource::set_echo);
+    } else {
+        // A refused or lost SET/GET: tell the clients which control so a
+        // widget can snap back to its confirmed state.
+        std::int64_t control_index = -1;
+        if (completed.response.size() >= AemControlPayloadHeader::LENGTH) {
+            AemControlPayloadHeader hdr{};
+            span_load(hdr, make_const_span(completed.response).first(AemControlPayloadHeader::LENGTH));
+            control_index = hdr.descriptor_index.get();
+            // The error is the answer a client refresh gets.
+            auto const entity_it = entities_.find(completed.entity_id);
+            if (entity_it != entities_.end()) {
+                if (auto* const spec = entity_it->second.find(hdr.descriptor_index.get()); spec != nullptr) {
+                    spec->refresh_pending = false;
+                }
+            }
+        }
+        char const* const reason = completed.delivery == atdecc::AemCommandDelivery::Responded ? "rejected" : "unreachable";
+        broadcast(message_error(reason, completed.entity_id, control_index));
     }
-    // The sweep and unsolicited streams would otherwise flood clients
-    // with values they already hold; a SET's confirmation never
-    // suppresses (the setter deserves the echo even when nothing moved),
-    // and neither does the GET result a client asked for by name — a
-    // refresh that answers with silence is indistinguishable from one
-    // that was lost.
-    bool const requested = (source == ValueSource::get_result) && spec->refresh_pending;
-    if (source == ValueSource::get_result) {
-        spec->refresh_pending = false;
+}
+
+void WidgetBridge::route_unsolicited(UnsolicitedEvent const& unsolicited, std::int64_t const now_ns)
+{
+    // A control's value changed at the entity. IEEE 1722.1-2021 7.5.2: the notification is a
+    // SET_CONTROL response, and "If the object, such as a CONTROL, is read only then the GET version
+    // of the response is sent": a reading the entity measures comes as GET_CONTROL. The two carry
+    // the control and its values alike.
+    bool const control_changed =
+        (unsolicited.command_type == AEM_COMMAND_SET_CONTROL) || (unsolicited.command_type == AEM_COMMAND_GET_CONTROL);
+    if (control_changed && (unsolicited.aem_status == AEM_STATUS_SUCCESS)) {
+        handle_control_response(unsolicited.entity_id, unsolicited.aem_status, unsolicited.response, ValueSource::unsolicited);
     }
-    if ((source != ValueSource::set_echo) && (!requested) && (spec->projection.current == *values)) {
-        return;
+    if ((unsolicited.command_type == AEM_COMMAND_SET_SIGNAL_SELECTOR) && (unsolicited.aem_status == AEM_STATUS_SUCCESS)) {
+        handle_selector_response(unsolicited.entity_id, unsolicited.response);
     }
-    spec->projection.current = *values;
-    broadcast_scoped(entity_id, *spec, message_value(entity_id, *spec));
+    if ((unsolicited.command_type == AEM_COMMAND_SET_MATRIX) && (unsolicited.aem_status == AEM_STATUS_SUCCESS)) {
+        handle_matrix_response(unsolicited.entity_id, unsolicited.response, false);
+    }
+    if ((unsolicited.command_type == AEM_COMMAND_SET_NAME) && (unsolicited.aem_status == AEM_STATUS_SUCCESS)) {
+        handle_name_response(unsolicited.entity_id, unsolicited.response);
+    }
+    if ((unsolicited.command_type == AEM_COMMAND_GET_AVB_INFO) && (unsolicited.aem_status == AEM_STATUS_SUCCESS)) {
+        handle_avb_info_response(unsolicited.entity_id, unsolicited.response);
+        // An entity that pushes its AVB info may have changed the
+        // descriptor's gPTP fields with it (the proxies do, when their
+        // mirror reads the device): re-read it.
+        auto const entity_it = entities_.find(unsolicited.entity_id);
+        if ((entity_it != entities_.end()) && (unsolicited.response.size() >= AemAvbInfoPayload::LENGTH)) {
+            AemAvbInfoPayload p{};
+            span_load(p, make_const_span(unsolicited.response).first(AemAvbInfoPayload::LENGTH));
+            auto const index = p.descriptor_index.get();
+            for (auto const& iface : entity_it->second.interfaces) {
+                if (iface.index == index) {
+                    request_interface_descriptor(unsolicited.entity_id, iface, now_ns);
+                }
+            }
+        }
+    }
 }
 
 namespace {
@@ -488,6 +483,41 @@ auto control_of(std::span<std::uint8_t const> const response) -> std::optional<s
 }
 
 }  // namespace
+
+void WidgetBridge::handle_control_response(
+    Eui64 const& entity_id, std::uint8_t aem_status, std::span<std::uint8_t const> response, ValueSource source)
+{
+    (void)aem_status;
+    auto const index = control_of(response);
+    auto* const spec = index.has_value() ? widget_of_control(entity_id, *index) : nullptr;
+    if (spec == nullptr) {
+        return;
+    }
+    auto const values = decode_control_values(spec->descriptor, response.subspan(AemControlPayloadHeader::LENGTH));
+    if (values.has_value()) {
+        take_control_values(entity_id, *spec, *values, source);
+    }
+}
+
+void WidgetBridge::take_control_values(
+    Eui64 const& entity_id, WidgetSpec& spec, std::vector<double> const& values, ValueSource const source)
+{
+    // The sweep and unsolicited streams would otherwise flood clients
+    // with values they already hold; a SET's confirmation never
+    // suppresses (the setter deserves the echo even when nothing moved),
+    // and neither does the GET result a client asked for by name — a
+    // refresh that answers with silence is indistinguishable from one
+    // that was lost.
+    bool const requested = (source == ValueSource::get_result) && spec.refresh_pending;
+    if (source == ValueSource::get_result) {
+        spec.refresh_pending = false;
+    }
+    if ((source != ValueSource::set_echo) && (!requested) && (spec.projection.current == values)) {
+        return;
+    }
+    spec.projection.current = values;
+    broadcast_scoped(entity_id, spec, message_value(entity_id, spec));
+}
 
 auto WidgetBridge::widget_of_control(Eui64 const& entity_id, std::uint16_t const control_index) -> WidgetSpec*
 {
@@ -541,34 +571,52 @@ void WidgetBridge::handle_control_descriptor_response(Eui64 const& entity_id, st
     }
 }
 
-void WidgetBridge::handle_selector_response(Eui64 const& entity_id, std::span<std::uint8_t const> response)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+namespace {
+
+/// The payload of a GET_SIGNAL_SELECTOR or SET_SIGNAL_SELECTOR body; nullopt
+/// for a body that is too short or of another descriptor type.
+auto selector_payload_of(std::span<std::uint8_t const> const response) -> std::optional<AemSignalSelectorPayload>
+{
     // GET/SET_SIGNAL_SELECTOR responses and unsolicited notifications all
     // carry AemSignalSelectorPayload (reserved doublet may be absent).
     if (response.size() < (AemSignalSelectorPayload::LENGTH - 2)) {
-        return;
+        return std::nullopt;
     }
     AemSignalSelectorPayload payload{};
     span_load_padded(payload, response);
-    if (payload.descriptor_type.get() != DESCRIPTOR_SIGNAL_SELECTOR) {
+    return payload.descriptor_type.get() == DESCRIPTOR_SIGNAL_SELECTOR ? std::optional{payload} : std::nullopt;
+}
+
+/// The value of selector @p spec becomes the place of @p source in its
+/// authored list; it has no value when the list does not hold the source.
+void set_current_source(WidgetSpec& spec, SignalSource const& source)
+{
+    spec.projection.current.clear();
+    for (std::size_t i = 0; i < spec.sources.size(); ++i) {
+        if (spec.sources[i] == source) {
+            spec.projection.current.push_back(double(i));
+            break;
+        }
+    }
+}
+
+}  // namespace
+
+void WidgetBridge::handle_selector_response(Eui64 const& entity_id, std::span<std::uint8_t const> response)
+{
+    auto const payload = selector_payload_of(response);
+    if (!payload.has_value()) {
         return;
     }
     auto const entity_it = entities_.find(entity_id);
     if (entity_it == entities_.end()) {
         return;
     }
-    auto* const spec = entity_it->second.find_selector(payload.descriptor_index.get());
-    if (spec == nullptr) {
-        return;
+    auto* const spec = entity_it->second.find_selector(payload->descriptor_index.get());
+    if (spec != nullptr) {
+        set_current_source(*spec, payload->source);
+        broadcast_scoped(entity_id, *spec, message_value(entity_id, *spec));
     }
-    spec->projection.current.clear();
-    for (std::size_t i = 0; i < spec->sources.size(); ++i) {
-        if (spec->sources[i] == payload.source) {
-            spec->projection.current.push_back(double(i));
-            break;
-        }
-    }
-    broadcast_scoped(entity_id, *spec, message_value(entity_id, *spec));
 }
 
 void WidgetBridge::request_matrix_chunk(Eui64 const& entity_id, WidgetSpec& spec, std::int64_t now_ns)
@@ -601,93 +649,159 @@ void WidgetBridge::request_matrix_chunk(Eui64 const& entity_id, WidgetSpec& spec
     ctrl_.dispatch(action, now_ns);
 }
 
-void WidgetBridge::handle_matrix_response(Eui64 const& entity_id, std::span<std::uint8_t const> response, bool from_get)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+namespace {
+
+/// Octets of the region header that follows the descriptor header in a
+/// GET_MATRIX or SET_MATRIX body.
+constexpr std::size_t MATRIX_REGION_HEADER = 12;
+
+/// The MATRIX a GET_MATRIX or SET_MATRIX body is of; nullopt for a body too
+/// short to hold its region header or of another descriptor type.
+auto matrix_of(std::span<std::uint8_t const> const response) -> std::optional<std::uint16_t>
+{
     // 4-byte descriptor header + 12-byte region header + values.
-    constexpr std::size_t REGION_HEADER = 12;
-    if (response.size() < (AemControlPayloadHeader::LENGTH + REGION_HEADER)) {
-        return;
+    if (response.size() < (AemControlPayloadHeader::LENGTH + MATRIX_REGION_HEADER)) {
+        return std::nullopt;
     }
     AemControlPayloadHeader hdr{};
     span_load(hdr, response.first(AemControlPayloadHeader::LENGTH));
-    if (hdr.descriptor_type.get() != DESCRIPTOR_MATRIX) {
+    return hdr.descriptor_type.get() == DESCRIPTOR_MATRIX ? std::optional{hdr.descriptor_index.get()} : std::nullopt;
+}
+
+/// The region header of a GET_MATRIX or SET_MATRIX body: the cells the
+/// values that follow it are for, and the order they are walked in.
+struct MatrixRegion
+{
+    std::uint16_t column;
+    std::uint16_t row;
+    std::uint16_t width;
+    std::uint16_t height;
+    std::uint16_t item_offset;
+    bool rep;                 ///< the values repeat to fill the region
+    std::uint16_t direction;  ///< 0 walks along rows, 1 along columns
+    std::uint16_t count;      ///< values to take; 0 = the whole region
+};
+
+/// The region header at the start of @p region, which holds at least
+/// MATRIX_REGION_HEADER octets.
+auto matrix_region_of(std::span<std::uint8_t const> const region) -> MatrixRegion
+{
+    auto read16 = [&](std::size_t at) { return std::uint16_t((region[at] << 8) | region[at + 1]); };
+    auto const rep_dir_count = read16(8);
+    return MatrixRegion{
+        .column = read16(0),
+        .row = read16(2),
+        .width = read16(4),
+        .height = read16(6),
+        .item_offset = read16(10),
+        .rep = (rep_dir_count & 0x8000U) != 0,
+        .direction = std::uint16_t((rep_dir_count >> 14) & 0x1U),
+        .count = std::uint16_t(rep_dir_count & 0x3FFFU)};
+}
+
+/// Where cell @p i of @p region, counted in its walk order, sits in the
+/// grid of a matrix @p matrix_width cells wide.
+auto region_cell(MatrixRegion const& region, std::size_t const i, std::uint16_t const matrix_width) -> std::size_t
+{
+    std::uint16_t col;
+    std::uint16_t r;
+    if (region.direction == 0) {
+        col = std::uint16_t(region.column + (i % region.width));
+        r = std::uint16_t(region.row + (i / region.width));
+    } else {
+        r = std::uint16_t(region.row + (i % region.height));
+        col = std::uint16_t(region.column + (i / region.height));
+    }
+    return (std::size_t(r) * matrix_width) + col;
+}
+
+/// The grid of matrix @p spec, first set to its default value throughout
+/// when it does not have the matrix's number of cells.
+auto sized_grid(WidgetSpec& spec) -> std::vector<double>&
+{
+    auto& grid = spec.projection.current;
+    if (grid.size() != (std::size_t(spec.matrix_width) * spec.matrix_height)) {
+        grid.assign(std::size_t(spec.matrix_width) * spec.matrix_height, spec.projection.default_value);
+    }
+    return grid;
+}
+
+/// Put @p values into the cells of @p region in the grid of @p spec, and
+/// return how many cells were written.
+auto fill_matrix_region(WidgetSpec& spec, MatrixRegion const& region, std::vector<double> const& values) -> std::size_t
+{
+    auto& grid = sized_grid(spec);
+    // Walk the region in `direction` order (Clause 7-146), skipping
+    // item_offset cells; with rep the values repeat to fill the region.
+    std::size_t const region_cells = std::size_t(region.width) * region.height;
+    std::size_t const limit = (region.count == 0) ? region_cells : region.count;
+    std::size_t value_at = 0;
+    for (std::size_t i = region.item_offset; i < region_cells; ++i) {
+        if ((!region.rep) && (value_at >= values.size())) {
+            break;
+        }
+        if (value_at >= limit) {
+            break;
+        }
+        grid[region_cell(region, i, spec.matrix_width)] = values[value_at % values.size()];
+        ++value_at;
+    }
+    return value_at;
+}
+
+/// The @p n cells from @p at of the grid of @p spec.
+auto matrix_run(WidgetSpec const& spec, std::size_t const at, std::size_t const n) -> std::span<double const>
+{
+    return std::span<double const>{spec.projection.current.data() + at, n};
+}
+
+}  // namespace
+
+void WidgetBridge::handle_matrix_response(Eui64 const& entity_id, std::span<std::uint8_t const> response, bool from_get)
+{
+    auto const index = matrix_of(response);
+    if (!index.has_value()) {
         return;
     }
     auto const entity_it = entities_.find(entity_id);
     if (entity_it == entities_.end()) {
         return;
     }
-    auto* const spec = entity_it->second.find_matrix(hdr.descriptor_index.get());
-    if ((spec == nullptr) || (spec->matrix_width == 0)) {
+    auto* const spec = entity_it->second.find_matrix(*index);
+    if ((spec != nullptr) && (spec->matrix_width != 0)) {
+        take_matrix_region(entity_id, *spec, response.subspan(AemControlPayloadHeader::LENGTH), from_get);
+    }
+}
+
+void WidgetBridge::take_matrix_region(
+    Eui64 const& entity_id, WidgetSpec& spec, std::span<std::uint8_t const> const region_bytes, bool const from_get)
+{
+    auto const region = matrix_region_of(region_bytes);
+    auto const values = decode_linear_elements(spec.matrix_value_type, region_bytes.subspan(MATRIX_REGION_HEADER));
+    if ((!values.has_value()) || values->empty() || (region.width == 0) || (region.height == 0) ||
+        ((region.column + region.width) > spec.matrix_width) || ((region.row + region.height) > spec.matrix_height)) {
         return;
     }
-
-    auto const region = response.subspan(AemControlPayloadHeader::LENGTH);
-    auto read16 = [&](std::size_t at) { return std::uint16_t((region[at] << 8) | region[at + 1]); };
-    auto const column = read16(0);
-    auto const row = read16(2);
-    auto const width = read16(4);
-    auto const height = read16(6);
-    auto const rep_dir_count = read16(8);
-    auto const item_offset = read16(10);
-    bool const rep = (rep_dir_count & 0x8000U) != 0;
-    auto const direction = std::uint16_t((rep_dir_count >> 14) & 0x1U);
-    auto const count = std::uint16_t(rep_dir_count & 0x3FFFU);
-
-    auto const values = decode_linear_elements(spec->matrix_value_type, region.subspan(REGION_HEADER));
-    if ((!values.has_value()) || values->empty() || (width == 0) || (height == 0) || ((column + width) > spec->matrix_width) ||
-        ((row + height) > spec->matrix_height)) {
-        return;
-    }
-    auto& grid = spec->projection.current;
-    if (grid.size() != (std::size_t(spec->matrix_width) * spec->matrix_height)) {
-        grid.assign(std::size_t(spec->matrix_width) * spec->matrix_height, spec->projection.default_value);
-    }
-
-    // Walk the region in `direction` order (Clause 7-146), skipping
-    // item_offset cells; with rep the values repeat to fill the region.
-    std::size_t const region_cells = std::size_t(width) * height;
-    std::size_t const limit = (count == 0) ? region_cells : count;
-    std::size_t value_at = 0;
-    for (std::size_t i = item_offset; i < region_cells;
-         ++i) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
-        if ((!rep) && (value_at >= values->size())) {
-            break;
-        }
-        if (value_at >= limit) {
-            break;
-        }
-        std::uint16_t col;
-        std::uint16_t r;
-        if (direction == 0) {
-            col = std::uint16_t(column + (i % width));
-            r = std::uint16_t(row + (i / width));
-        } else {
-            r = std::uint16_t(row + (i % height));
-            col = std::uint16_t(column + (i / height));
-        }
-        grid[(std::size_t(r) * spec->matrix_width) + col] = (*values)[value_at % values->size()];
-        ++value_at;
-    }
+    auto const value_at = fill_matrix_region(spec, region, *values);
 
     // Fan the region out as contiguous runs (full-width regions collapse
     // to one run; anything else goes row by row).
-    if ((column == 0) && (width == spec->matrix_width) && (direction == 0) && (!rep) && (item_offset == 0)) {
-        auto const at = std::size_t(row) * spec->matrix_width;
-        auto const n = std::min<std::size_t>(value_at, std::size_t(width) * height);
-        broadcast(message_matrix_run(entity_id, *spec, at, std::span<double const>{grid.data() + at, n}));
+    if ((region.column == 0) && (region.width == spec.matrix_width) && (region.direction == 0) && (!region.rep) &&
+        (region.item_offset == 0)) {
+        auto const at = std::size_t(region.row) * spec.matrix_width;
+        auto const n = std::min<std::size_t>(value_at, std::size_t(region.width) * region.height);
+        broadcast(message_matrix_run(entity_id, spec, at, matrix_run(spec, at, n)));
     } else {
-        for (std::uint16_t r = row; r < (row + height); ++r) {
-            auto const at = (std::size_t(r) * spec->matrix_width) + column;
-            broadcast_scoped(
-                entity_id, *spec, message_matrix_run(entity_id, *spec, at, std::span<double const>{grid.data() + at, width}));
+        for (std::uint16_t r = region.row; r < (region.row + region.height); ++r) {
+            auto const at = (std::size_t(r) * spec.matrix_width) + region.column;
+            broadcast_scoped(entity_id, spec, message_matrix_run(entity_id, spec, at, matrix_run(spec, at, region.width)));
         }
     }
 
     // A GET chunk advances the initial load cursor.
-    if (from_get && (!spec->grid_loaded) && (row == spec->grid_next_row)) {
-        spec->grid_next_row = std::uint16_t(row + height);
-        request_matrix_chunk(entity_id, *spec, 0);
+    if (from_get && (!spec.grid_loaded) && (region.row == spec.grid_next_row)) {
+        spec.grid_next_row = std::uint16_t(region.row + region.height);
+        request_matrix_chunk(entity_id, spec, 0);
     }
 }
 
@@ -756,54 +870,146 @@ auto WidgetBridge::crawl_settled(Eui64 const& entity_id, std::int64_t now_ns) ->
     return now_ns >= wait.deadline_ns;
 }
 
-auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> bool
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
-    auto const raws = ctrl_.cached_descriptors(entity_id);
+namespace {
 
-    // Localized-name resolution (Clause 7.3.7): the localized string is
-    // the manufacturer's fixed name and object_name the user-relabelable
-    // sticker, so the localized string wins whenever it is authored —
-    // the GALAXY and JOYNED devices name nearly everything this way and
-    // leave object_name empty. The first LOCALE's base_strings anchors
-    // the reference's 13-bit STRINGS index.
+/// The descriptor of type @p T that @p raw holds, zero filled where @p raw
+/// is shorter than it.
+template <typename T>
+auto descriptor_as(RawDescriptor const& raw) -> T
+{
+    T d{};
+    span_load_padded(d, make_const_span(raw.data));
+    return d;
+}
+
+/// The authored source list in the trailer of SIGNAL_SELECTOR @p desc, whose
+/// octets are @p data. It ends at the first source @p data does not hold
+/// whole.
+auto selector_sources(DescriptorSignalSelector const& desc, std::span<std::uint8_t const> const data) -> std::vector<SignalSource>
+{
+    std::vector<SignalSource> sources;
+    // The authored source trailer; options index into it.
+    auto const offset = std::max<std::size_t>(desc.sources_offset.get(), DescriptorSignalSelector::LENGTH);
+    for (std::size_t i = 0; i < desc.number_of_sources.get(); ++i) {
+        auto const at = offset + (i * SignalSource::LENGTH);
+        if ((at + SignalSource::LENGTH) > data.size()) {
+            break;
+        }
+        SignalSource source{};
+        span_load(source, data.subspan(at, SignalSource::LENGTH));
+        sources.push_back(source);
+    }
+    return sources;
+}
+
+/// The value_details of MATRIX @p desc, whose octets are @p data, copied
+/// into @p staged as far as it has room for them.
+void copy_value_details(DescriptorControl& staged, DescriptorMatrix const& desc, std::span<std::uint8_t const> const data)
+{
+    auto const values_at = std::max<std::size_t>(desc.values_offset.get(), DescriptorMatrix::LENGTH);
+    if (data.size() > values_at) {
+        auto const n = std::min<std::size_t>(data.size() - values_at, DescriptorControl::MAX_VALUE_DETAILS);
+        std::memcpy(staged.value_details.data(), data.data() + values_at, n);
+    }
+}
+
+/// A CONTROL that stands for one cell of MATRIX @p desc, whose octets are
+/// @p data.
+auto staged_cell_control(DescriptorMatrix const& desc, std::span<std::uint8_t const> const data) -> DescriptorControl
+{
+    // The value_details trailer is a linear entry (min/max/step/
+    // default + unit) — stage it into a CONTROL shape and reuse the
+    // linear projection for the cell metadata.
+    DescriptorControl staged{};
+    staged.control_value_type = desc.control_value_type.get();
+    staged.number_of_values = desc.number_of_values.get();
+    staged.values_offset = std::uint16_t(DescriptorControl::LENGTH);
+    copy_value_details(staged, desc, data);
+    return staged;
+}
+
+/// The range, step, default and unit of @p cell into @p p.
+void take_cell_metadata(ControlProjection& p, ControlProjection const& cell)
+{
+    p.minimum = cell.minimum;
+    p.maximum = cell.maximum;
+    p.step = cell.step;
+    p.default_value = cell.default_value;
+    p.unit_code = cell.unit_code;
+    p.unit_multiplier = cell.unit_multiplier;
+}
+
+/// The projection of matrix @p spec, whose size and cell value type are
+/// set: every cell is as @p cell and holds its default value.
+void set_matrix_projection(WidgetSpec& spec, bool const read_only, ControlProjection const& cell)
+{
+    spec.projection.kind = WidgetKind::matrix;
+    spec.projection.value_type = spec.matrix_value_type;
+    spec.projection.read_only = read_only;
+    take_cell_metadata(spec.projection, cell);
+    spec.projection.current.assign(std::size_t(spec.matrix_width) * spec.matrix_height, cell.default_value);
+}
+
+/// The size, cell value type and projection of matrix @p spec, from MATRIX
+/// @p desc, whose octets are @p data.
+void project_matrix(WidgetSpec& spec, DescriptorMatrix const& desc, std::span<std::uint8_t const> const data)
+{
+    spec.matrix_width = desc.width.get();
+    spec.matrix_height = desc.height.get();
+    auto const bits = unpack_control_value_type(desc.control_value_type.get());
+    spec.matrix_value_type = bits.value_type;
+    set_matrix_projection(spec, bits.read_only, project_control(staged_cell_control(desc, data)));
+}
+
+/// The widget of MATRIX @p desc, read from @p raw, before it is named.
+auto matrix_widget(DescriptorMatrix const& desc, RawDescriptor const& raw) -> WidgetSpec
+{
+    WidgetSpec spec;
+    spec.control_index = raw.index;
+    spec.is_matrix = true;
+    project_matrix(spec, desc, make_const_span(raw.data));
+    return spec;
+}
+
+/// The action that registers the bridge for the unsolicited notifications
+/// of @p entity_id.
+auto registration_of(Eui64 const& entity_id) -> ControllerAction
+{
+    ControllerAction reg{};
+    reg.kind = ControllerActionKind::RegisterUnsolicited;
+    reg.request.talker_entity_id = entity_id;
+    return reg;
+}
+
+}  // namespace
+
+/// What one build of an entity's widgets reads from the descriptors cached
+/// for it: where its strings are, its descriptors by kind, the names of its
+/// control blocks, the counts its CONFIGURATION lists, and its symbols.
+struct WidgetBridge::EntityModel
+{
+    /// A CONTROL_BLOCK's name and the controls it spans.
+    struct BlockRange
+    {
+        std::string name;
+        std::uint16_t base;
+        std::uint16_t count;
+    };
+
+    /// How many descriptors of each kind the CONFIGURATION lists.
+    struct Advertised
+    {
+        std::size_t controls = 0;
+        std::size_t selectors = 0;
+        std::size_t matrices = 0;
+        std::size_t blocks = 0;
+        std::size_t locales = 0;
+    };
+
+    std::span<RawDescriptor const> raws;
     std::uint16_t strings_base = 0;
     std::size_t locale_strings = 0;  ///< STRINGS the first LOCALE advertises
     std::size_t strings_cached = 0;
-    for (auto const& raw : raws) {
-        if ((raw.type == DESCRIPTOR_LOCALE) && (locale_strings == 0) && (raw.data.size() >= DescriptorLocale::LENGTH)) {
-            DescriptorLocale locale{};
-            span_load_padded(locale, make_const_span(raw.data));
-            strings_base = locale.base_strings.get();
-            locale_strings = locale.number_of_strings.get();
-        } else if (raw.type == DESCRIPTOR_STRINGS) {
-            ++strings_cached;
-        }
-    }
-    auto localized_of = [&](std::uint16_t localized_description) -> std::string {
-        auto const ref = parse_localized_description(localized_description);
-        if (!ref.has_value()) {
-            return {};
-        }
-        auto const index = std::uint16_t(strings_base + ref->strings_descriptor_index);
-        for (auto const& raw : raws) {
-            if ((raw.type == DESCRIPTOR_STRINGS) && (raw.index == index) && (raw.data.size() >= DescriptorStrings::LENGTH)) {
-                DescriptorStrings str{};
-                span_load_padded(str, make_const_span(raw.data));
-                return std::string{str.as_string_array()[ref->string_offset]->as_string_view()};
-            }
-        }
-        return {};
-    };
-    // The display preference: object_name (the user's SET_NAME sticker)
-    // when non-blank, else the localized manufacturer name. Both travel
-    // in the widget spec so the site can toggle and show either.
-    auto display_name = [&](std::uint16_t localized_description, std::string_view object_name) -> std::string {
-        if (!object_name.empty()) {
-            return std::string{object_name};
-        }
-        return localized_of(localized_description);
-    };
-
     std::span<std::uint8_t const> entity_bytes;
     std::span<std::uint8_t const> config_bytes;
     std::vector<RawDescriptor const*> controls;
@@ -812,14 +1018,47 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
     // CONTROL_BLOCKs are the AEM grouping structure (a name spanning
     // [base_control, base_control + number_of_controls)); the UI's
     // channel hierarchy comes straight from them.
-    struct BlockRange
-    {
-        std::string name;
-        std::uint16_t base;
-        std::uint16_t count;
-    };
     std::vector<BlockRange> blocks;
-    for (auto const& raw : raws) {
+    std::optional<Advertised> advertised;  ///< nullopt while the ENTITY or the CONFIGURATION is not cached whole
+    std::vector<nanoavb::AemRawDescriptor> symbol_input;
+    std::vector<nanoavb::AemSymbol> symbols;  ///< parallel to symbol_input, once derive_symbols() has run
+
+    /// Reads everything but the symbols from @p descriptors, which have to
+    /// outlive the model.
+    explicit EntityModel(std::span<RawDescriptor const> const descriptors)
+        : raws{descriptors}
+    {
+        read_locale();
+        for (auto const& raw : raws) {
+            sort_descriptor(raw);
+        }
+        read_advertised();
+    }
+
+    /// Where the localized strings are, and how many of them are cached.
+    void read_locale()
+    {
+        // Localized-name resolution (Clause 7.3.7): the localized string is
+        // the manufacturer's fixed name and object_name the user-relabelable
+        // sticker, so the localized string wins whenever it is authored —
+        // the GALAXY and JOYNED devices name nearly everything this way and
+        // leave object_name empty. The first LOCALE's base_strings anchors
+        // the reference's 13-bit STRINGS index.
+        for (auto const& raw : raws) {
+            if ((raw.type == DESCRIPTOR_LOCALE) && (locale_strings == 0) && (raw.data.size() >= DescriptorLocale::LENGTH)) {
+                DescriptorLocale locale{};
+                span_load_padded(locale, make_const_span(raw.data));
+                strings_base = locale.base_strings.get();
+                locale_strings = locale.number_of_strings.get();
+            } else if (raw.type == DESCRIPTOR_STRINGS) {
+                ++strings_cached;
+            }
+        }
+    }
+
+    /// One cached descriptor goes to the list of its kind.
+    void sort_descriptor(RawDescriptor const& raw)
+    {
         if ((raw.type == DESCRIPTOR_ENTITY) && (raw.index == 0)) {
             entity_bytes = make_const_span(raw.data);
         } else if ((raw.type == DESCRIPTOR_CONFIGURATION) && (raw.index == 0)) {
@@ -839,136 +1078,148 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
                  block.number_of_controls.get()});
         }
     }
-    auto group_of = [&](std::uint16_t control_index) -> std::string {
+
+    /// The counts @p config lists for the kinds a build waits for.
+    [[nodiscard]] static auto advertised_in(DescriptorConfiguration const& config) -> Advertised
+    {
+        Advertised out{};
+        auto const counts =
+            std::min<std::size_t>(config.descriptor_counts_count.get(), DescriptorConfiguration::MAX_DESCRIPTOR_COUNTS);
+        for (std::size_t i = 0; i < counts; ++i) {
+            if (config.descriptor_counts[i].descriptor_type.get() == DESCRIPTOR_CONTROL) {
+                out.controls = config.descriptor_counts[i].count.get();
+            }
+            if (config.descriptor_counts[i].descriptor_type.get() == DESCRIPTOR_SIGNAL_SELECTOR) {
+                out.selectors = config.descriptor_counts[i].count.get();
+            }
+            if (config.descriptor_counts[i].descriptor_type.get() == DESCRIPTOR_MATRIX) {
+                out.matrices = config.descriptor_counts[i].count.get();
+            }
+        }
+        for (std::size_t i = 0; i < counts; ++i) {
+            if (config.descriptor_counts[i].descriptor_type.get() == DESCRIPTOR_CONTROL_BLOCK) {
+                out.blocks = config.descriptor_counts[i].count.get();
+            }
+            if (config.descriptor_counts[i].descriptor_type.get() == DESCRIPTOR_LOCALE) {
+                out.locales = config.descriptor_counts[i].count.get();
+            }
+        }
+        return out;
+    }
+
+    /// The counts the CONFIGURATION lists, once it and the ENTITY are cached
+    /// whole.
+    void read_advertised()
+    {
+        if ((entity_bytes.size() < DescriptorEntity::LENGTH) || (config_bytes.size() < DescriptorConfiguration::LENGTH)) {
+            return;
+        }
+        // The CONFIGURATION's descriptor_counts table says how many CONTROLs
+        // and SIGNAL_SELECTORs the crawl will eventually cache; wait for all.
+        DescriptorConfiguration config{};
+        span_load_padded(config, config_bytes);
+        advertised = advertised_in(config);
+    }
+
+    /// Whether the ENTITY, the CONFIGURATION and every CONTROL,
+    /// SIGNAL_SELECTOR, MATRIX and CONTROL_BLOCK the CONFIGURATION lists
+    /// are cached.
+    [[nodiscard]] auto cached() const -> bool
+    {
+        if (!advertised.has_value()) {
+            return false;
+        }
+        if ((controls.size() < advertised->controls) || (selectors.size() < advertised->selectors) ||
+            (matrices.size() < advertised->matrices) || (blocks.size() < advertised->blocks)) {
+            return false;
+        }
+        return true;
+    }
+
+    /// Whether a LOCALE the CONFIGURATION lists, or a STRINGS the first
+    /// LOCALE lists, is not cached yet. For a model that is cached().
+    [[nodiscard]] auto strings_pending() const -> bool
+    {
+        std::size_t locales_cached = 0;
+        for (auto const& raw : raws) {
+            if (raw.type == DESCRIPTOR_LOCALE) {
+                ++locales_cached;
+            }
+        }
+        return (locales_cached < advertised->locales) || ((locale_strings > 0) && (strings_cached < locale_strings));
+    }
+
+    /// The symbols of the cached descriptors, for symbol_of().
+    void derive_symbols()
+    {
+        // Stable ids: the nanoavb symbol table over the full cached model.
+        symbol_input.reserve(raws.size());
+        for (auto const& raw : raws) {
+            symbol_input.push_back({0, raw.type, raw.index, raw.data});
+        }
+        symbols = nanoavb::derive_aem_symbols(symbol_input);
+    }
+
+    /// The localized string @p localized_description refers to; empty when
+    /// it refers to none or the STRINGS that holds it is not cached.
+    [[nodiscard]] auto localized_of(std::uint16_t const localized_description) const -> std::string
+    {
+        auto const ref = parse_localized_description(localized_description);
+        if (!ref.has_value()) {
+            return {};
+        }
+        auto const index = std::uint16_t(strings_base + ref->strings_descriptor_index);
+        for (auto const& raw : raws) {
+            if ((raw.type == DESCRIPTOR_STRINGS) && (raw.index == index) && (raw.data.size() >= DescriptorStrings::LENGTH)) {
+                DescriptorStrings str{};
+                span_load_padded(str, make_const_span(raw.data));
+                return std::string{str.as_string_array()[ref->string_offset]->as_string_view()};
+            }
+        }
+        return {};
+    }
+
+    /// The display preference: object_name (the user's SET_NAME sticker)
+    /// when non-blank, else the localized manufacturer name. Both travel
+    /// in the widget spec so the site can toggle and show either.
+    [[nodiscard]] auto display_name(std::uint16_t const localized_description, std::string_view const object_name) const
+        -> std::string
+    {
+        if (!object_name.empty()) {
+            return std::string{object_name};
+        }
+        return localized_of(localized_description);
+    }
+
+    /// The name of the CONTROL_BLOCK that spans CONTROL @p control_index;
+    /// empty when none does.
+    [[nodiscard]] auto group_of(std::uint16_t const control_index) const -> std::string
+    {
         for (auto const& block : blocks) {
             if ((control_index >= block.base) && (control_index < (block.base + block.count))) {
                 return block.name;
             }
         }
         return {};
-    };
-    if ((entity_bytes.size() < DescriptorEntity::LENGTH) || (config_bytes.size() < DescriptorConfiguration::LENGTH)) {
-        return false;
     }
 
-    // The CONFIGURATION's descriptor_counts table says how many CONTROLs
-    // and SIGNAL_SELECTORs the crawl will eventually cache; wait for all.
-    DescriptorConfiguration config{};
-    span_load_padded(config, config_bytes);
-    std::size_t advertised_controls = 0;
-    std::size_t advertised_selectors = 0;
-    std::size_t advertised_matrices = 0;
-    auto const counts = std::min<std::size_t>(config.descriptor_counts_count.get(), DescriptorConfiguration::MAX_DESCRIPTOR_COUNTS);
-    for (std::size_t i = 0; i < counts; ++i) {
-        if (config.descriptor_counts[i].descriptor_type.get() == DESCRIPTOR_CONTROL) {
-            advertised_controls = config.descriptor_counts[i].count.get();
-        }
-        if (config.descriptor_counts[i].descriptor_type.get() == DESCRIPTOR_SIGNAL_SELECTOR) {
-            advertised_selectors = config.descriptor_counts[i].count.get();
-        }
-        if (config.descriptor_counts[i].descriptor_type.get() == DESCRIPTOR_MATRIX) {
-            advertised_matrices = config.descriptor_counts[i].count.get();
-        }
-    }
-    std::size_t advertised_blocks = 0;
-    std::size_t advertised_locales = 0;
-    for (std::size_t i = 0; i < counts; ++i) {
-        if (config.descriptor_counts[i].descriptor_type.get() == DESCRIPTOR_CONTROL_BLOCK) {
-            advertised_blocks = config.descriptor_counts[i].count.get();
-        }
-        if (config.descriptor_counts[i].descriptor_type.get() == DESCRIPTOR_LOCALE) {
-            advertised_locales = config.descriptor_counts[i].count.get();
-        }
-    }
-    if ((controls.size() < advertised_controls) || (selectors.size() < advertised_selectors) ||
-        (matrices.size() < advertised_matrices) || (blocks.size() < advertised_blocks)) {
-        return false;
-    }
-
-    // Names prefer the localized strings, so also wait for an advertised
-    // LOCALE and its chased STRINGS — grace-bounded once everything else
-    // is cached, building anyway when it lapses (a refusing device would
-    // otherwise never appear) with object_name fallbacks. Waiting for
-    // the LOCALE itself matters: the GALAXY counts LOCALE after its
-    // CONTROLs, so the main gate passes before the LOCALE is read and
-    // locale_strings would still be zero here.
-    std::size_t locales_cached = 0;
-    for (auto const& raw : raws) {
-        if (raw.type == DESCRIPTOR_LOCALE) {
-            ++locales_cached;
-        }
-    }
-    bool const strings_pending =
-        (locales_cached < advertised_locales) || ((locale_strings > 0) && (strings_cached < locale_strings));
-    if (strings_pending) {
-        auto const [it, first] = strings_deadline_.try_emplace(entity_id, now_ns + STRINGS_GRACE_NS);
-        if (first || (now_ns < it->second)) {
-            return false;
-        }
-    }
-    strings_deadline_.erase(entity_id);
-
-    DescriptorEntity entity_desc{};
-    span_load_padded(entity_desc, entity_bytes);
-
-    EntityWidgets entity;
-    entity.entity_id = entity_id;
-    entity.entity_model_id = entity_desc.entity_model_id.to_uint64();
-    entity.name = std::string{entity_desc.entity_name.as_string_view()};
-    if (entity.name.empty()) {
-        entity.name = std::string{ieee::to_string(entity_id).view()};
-    }
-    // Extra ENTITY-descriptor detail for the client header. vendor/model
-    // are localized-string refs (resolved through this entity's LOCALE/
-    // STRINGS); the rest are inline AtdeccStrings / counts.
-    entity.vendor = localized_of(entity_desc.vendor_name_string.get());
-    entity.model = localized_of(entity_desc.model_name_string.get());
-    entity.firmware = std::string{entity_desc.firmware_version.as_string_view()};
-    entity.serial = std::string{entity_desc.serial_number.as_string_view()};
-    entity.group = std::string{entity_desc.group_name.as_string_view()};
-    entity.talker_sources = entity_desc.talker_stream_sources.get();
-    entity.listener_sinks = entity_desc.listener_stream_sinks.get();
-    entity.configurations = entity_desc.configurations_count.get();
-    entity.current_config = entity_desc.current_configuration.get();
-
-    // AVB_INTERFACEs: the static half of the interface panel. The live
-    // half (GET_AVB_INFO) is read once unsolicited registration confirms.
-    for (auto const& raw : raws) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
-        if ((raw.type != DESCRIPTOR_AVB_INTERFACE) || (raw.data.size() < DescriptorAvbInterface::MINIMUM_LENGTH)) {
-            continue;
-        }
-        DescriptorAvbInterface d{};
-        span_load_padded(d, make_const_span(raw.data));
-        InterfaceInfo iface{};
-        iface.index = raw.index;
-        iface.name = display_name(d.localized_description.get(), d.object_name.as_string_view());
-        fill_interface_fields(iface, d);
-        entity.interfaces.push_back(std::move(iface));
-    }
-    std::sort(entity.interfaces.begin(), entity.interfaces.end(), [](InterfaceInfo const& a, InterfaceInfo const& b) {
-        return a.index < b.index;
-    });
-
-    // Stable ids: the nanoavb symbol table over the full cached model.
-    std::vector<nanoavb::AemRawDescriptor> symbol_input;
-    symbol_input.reserve(raws.size());
-    for (auto const& raw : raws) {
-        symbol_input.push_back({0, raw.type, raw.index, raw.data});
-    }
-    auto const symbols = nanoavb::derive_aem_symbols(symbol_input);
-    auto symbol_of = [&](std::uint16_t type, std::uint16_t index) -> std::string {
+    /// The symbol of descriptor @p index of @p type; empty when it has none.
+    [[nodiscard]] auto symbol_of(std::uint16_t const type, std::uint16_t const index) const -> std::string
+    {
         for (std::size_t i = 0; i < symbol_input.size(); ++i) {
             if ((symbol_input[i].descriptor_type == type) && (symbol_input[i].descriptor_index == index) && (i < symbols.size())) {
                 return symbols[i].symbol;
             }
         }
         return {};
-    };
-    // A source's display label: the referenced descriptor's localized
-    // string, else its object_name (every named descriptor keeps
-    // object_name at offset 4 and localized_description right after it),
-    // else "TYPE[i]".
-    auto name_of_descriptor = [&](std::uint16_t type, std::uint16_t index) -> std::string {
+    }
+
+    /// A source's display label: the referenced descriptor's localized
+    /// string, else its object_name (every named descriptor keeps
+    /// object_name at offset 4 and localized_description right after it),
+    /// else empty.
+    [[nodiscard]] auto name_of_descriptor(std::uint16_t const type, std::uint16_t const index) const -> std::string
+    {
         for (auto const& raw : raws) {
             if ((raw.type == type) && (raw.index == index) && (raw.data.size() >= (4 + AtdeccString::LENGTH + 2))) {
                 AtdeccString name{};
@@ -982,21 +1233,103 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
             }
         }
         return {};
-    };
+    }
 
-    for (auto const* raw : controls) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
-        WidgetSpec spec;
-        spec.control_index = raw->index;
-        span_load_padded(spec.descriptor, make_const_span(raw->data));
-        spec.projection = project_control(spec.descriptor);
-        spec.symbol = symbol_of(DESCRIPTOR_CONTROL, raw->index);
-        spec.mfr_name = localized_of(spec.descriptor.localized_description.get());
-        spec.authored_name = std::string{spec.descriptor.object_name.as_string_view()};
-        spec.name = display_name(spec.descriptor.localized_description.get(), spec.descriptor.object_name.as_string_view());
+    /// An entity of @p entity_id with the model id and the name of
+    /// @p entity_desc; one without a name is named by its entity ID.
+    [[nodiscard]] static auto identity(Eui64 const& entity_id, DescriptorEntity const& entity_desc) -> EntityWidgets
+    {
+        EntityWidgets entity;
+        entity.entity_id = entity_id;
+        entity.entity_model_id = entity_desc.entity_model_id.to_uint64();
+        entity.name = std::string{entity_desc.entity_name.as_string_view()};
+        if (entity.name.empty()) {
+            entity.name = std::string{ieee::to_string(entity_id).view()};
+        }
+        return entity;
+    }
+
+    /// The stream and configuration counts of @p entity_desc into @p entity.
+    static void fill_counts(EntityWidgets& entity, DescriptorEntity const& entity_desc)
+    {
+        entity.talker_sources = entity_desc.talker_stream_sources.get();
+        entity.listener_sinks = entity_desc.listener_stream_sinks.get();
+        entity.configurations = entity_desc.configurations_count.get();
+        entity.current_config = entity_desc.current_configuration.get();
+    }
+
+    /// Extra ENTITY-descriptor detail for the client header. vendor/model
+    /// are localized-string refs (resolved through this entity's LOCALE/
+    /// STRINGS); the rest are inline AtdeccStrings / counts.
+    void fill_detail(EntityWidgets& entity, DescriptorEntity const& entity_desc) const
+    {
+        entity.vendor = localized_of(entity_desc.vendor_name_string.get());
+        entity.model = localized_of(entity_desc.model_name_string.get());
+        entity.firmware = std::string{entity_desc.firmware_version.as_string_view()};
+        entity.serial = std::string{entity_desc.serial_number.as_string_view()};
+        entity.group = std::string{entity_desc.group_name.as_string_view()};
+        fill_counts(entity, entity_desc);
+    }
+
+    /// The interface of one AVB_INTERFACE descriptor.
+    [[nodiscard]] auto interface_of(RawDescriptor const& raw) const -> InterfaceInfo
+    {
+        auto const d = descriptor_as<DescriptorAvbInterface>(raw);
+        InterfaceInfo iface{};
+        iface.index = raw.index;
+        iface.name = display_name(d.localized_description.get(), d.object_name.as_string_view());
+        fill_interface_fields(iface, d);
+        return iface;
+    }
+
+    /// AVB_INTERFACEs: the static half of the interface panel. The live
+    /// half (GET_AVB_INFO) is read once unsolicited registration confirms.
+    [[nodiscard]] auto interfaces() const -> std::vector<InterfaceInfo>
+    {
+        std::vector<InterfaceInfo> out;
+        for (auto const& raw : raws) {
+            if ((raw.type != DESCRIPTOR_AVB_INTERFACE) || (raw.data.size() < DescriptorAvbInterface::MINIMUM_LENGTH)) {
+                continue;
+            }
+            out.push_back(interface_of(raw));
+        }
+        std::sort(out.begin(), out.end(), [](InterfaceInfo const& a, InterfaceInfo const& b) { return a.index < b.index; });
+        return out;
+    }
+
+    /// The entity as its ENTITY and AVB_INTERFACE descriptors have it, with
+    /// no widgets yet.
+    [[nodiscard]] auto bare_entity(Eui64 const& entity_id) const -> EntityWidgets
+    {
+        DescriptorEntity entity_desc{};
+        span_load_padded(entity_desc, entity_bytes);
+        auto entity = identity(entity_id, entity_desc);
+        fill_detail(entity, entity_desc);
+        entity.interfaces = interfaces();
+        return entity;
+    }
+
+    /// The names of widget @p spec, whose descriptor is of @p type: its
+    /// symbol, the manufacturer's name, the authored object_name, and the
+    /// one shown, which is the symbol when the descriptor has no name.
+    void name_widget(
+        WidgetSpec& spec,
+        std::uint16_t const type,
+        std::uint16_t const localized_description,
+        std::string_view const object_name) const
+    {
+        spec.symbol = symbol_of(type, spec.control_index);
+        spec.mfr_name = localized_of(localized_description);
+        spec.authored_name = std::string{object_name};
+        spec.name = display_name(localized_description, object_name);
         if (spec.name.empty()) {
             spec.name = spec.symbol;
         }
-        spec.group = group_of(raw->index);
+    }
+
+    /// The names of the values of a control with more than one.
+    void label_values(WidgetSpec& spec) const
+    {
         // A multi-value linear control names its values through the
         // per-entry localized_string refs; ship them only when at least
         // one is authored (single-value controls name the control itself).
@@ -1010,40 +1343,35 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
                 spec.value_labels.clear();
             }
         }
-        apply_labels(entity.entity_model_id, spec);
-        entity.widgets.push_back(std::move(spec));
     }
 
-    for (auto const* raw : selectors) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
-        if (raw->data.size() < DescriptorSignalSelector::LENGTH) {
-            continue;
-        }
-        DescriptorSignalSelector desc{};
-        span_load_padded(desc, make_const_span(raw->data));
+    /// The names, the group and the value names of control @p spec, whose
+    /// descriptor is loaded.
+    void describe_control(WidgetSpec& spec) const
+    {
+        name_widget(
+            spec, DESCRIPTOR_CONTROL, spec.descriptor.localized_description.get(), spec.descriptor.object_name.as_string_view());
+        spec.group = group_of(spec.control_index);
+        label_values(spec);
+    }
 
+    /// The widget of one CONTROL descriptor.
+    [[nodiscard]] auto control_spec(RawDescriptor const& raw) const -> WidgetSpec
+    {
         WidgetSpec spec;
-        spec.control_index = raw->index;
-        spec.is_selector = true;
-        spec.symbol = symbol_of(DESCRIPTOR_SIGNAL_SELECTOR, raw->index);
-        spec.mfr_name = localized_of(desc.localized_description.get());
-        spec.authored_name = std::string{desc.object_name.as_string_view()};
-        spec.name = display_name(desc.localized_description.get(), desc.object_name.as_string_view());
-        if (spec.name.empty()) {
-            spec.name = spec.symbol;
-        }
+        spec.control_index = raw.index;
+        span_load_padded(spec.descriptor, make_const_span(raw.data));
+        spec.projection = project_control(spec.descriptor);
+        describe_control(spec);
+        return spec;
+    }
 
-        // The authored source trailer; options index into it.
-        auto const offset = std::max<std::size_t>(desc.sources_offset.get(), DescriptorSignalSelector::LENGTH);
-        for (std::size_t i = 0; i < desc.number_of_sources.get(); ++i) {
-            auto const at = offset + (i * SignalSource::LENGTH);
-            if ((at + SignalSource::LENGTH) > raw->data.size()) {
-                break;
-            }
-            SignalSource source{};
-            span_load(source, make_const_span(raw->data).subspan(at, SignalSource::LENGTH));
-            spec.sources.push_back(source);
-        }
-
+    /// The projection of selector @p spec, whose sources are set: a select
+    /// over the places in the source list, each labelled by the name of its
+    /// source's descriptor or else "TYPE[i]", at @p current when the list
+    /// holds it.
+    void project_sources(WidgetSpec& spec, SignalSource const& current) const
+    {
         auto& p = spec.projection;
         p.kind = WidgetKind::select;
         p.count = 1;
@@ -1057,65 +1385,100 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
                     std::format("{}[{}]", descriptor_type_name(source.signal_type.get()), std::size_t{source.signal_index.get()});
             }
             p.option_labels.push_back(std::move(label));
-            if (source == desc.current_signal) {
+            if (source == current) {
                 p.current.assign(1, double(i));
             }
         }
+    }
+
+    /// The widget of SIGNAL_SELECTOR @p desc, read from @p raw, before it
+    /// is named.
+    [[nodiscard]] auto selector_widget(DescriptorSignalSelector const& desc, RawDescriptor const& raw) const -> WidgetSpec
+    {
+        WidgetSpec spec;
+        spec.control_index = raw.index;
+        spec.is_selector = true;
+        spec.sources = selector_sources(desc, make_const_span(raw.data));
+        project_sources(spec, desc.current_signal);
+        return spec;
+    }
+
+    /// The widget of one SIGNAL_SELECTOR descriptor that is cached whole.
+    [[nodiscard]] auto selector_spec(RawDescriptor const& raw) const -> WidgetSpec
+    {
+        auto const desc = descriptor_as<DescriptorSignalSelector>(raw);
+        auto spec = selector_widget(desc, raw);
+        name_widget(spec, DESCRIPTOR_SIGNAL_SELECTOR, desc.localized_description.get(), desc.object_name.as_string_view());
+        return spec;
+    }
+
+    /// The widget of one MATRIX descriptor that is cached whole.
+    [[nodiscard]] auto matrix_spec(RawDescriptor const& raw) const -> WidgetSpec
+    {
+        auto const desc = descriptor_as<DescriptorMatrix>(raw);
+        auto spec = matrix_widget(desc, raw);
+        name_widget(spec, DESCRIPTOR_MATRIX, desc.localized_description.get(), desc.object_name.as_string_view());
+        return spec;
+    }
+};
+
+auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> bool
+{
+    auto const raws = ctrl_.cached_descriptors(entity_id);
+    EntityModel model{raws};
+    if ((!model.cached()) || (!strings_settled(entity_id, model.strings_pending(), now_ns))) {
+        return false;
+    }
+    model.derive_symbols();
+    install_entity(entity_id, widgets_of(model, entity_id), now_ns);
+    return true;
+}
+
+auto WidgetBridge::strings_settled(Eui64 const& entity_id, bool const strings_pending, std::int64_t const now_ns) -> bool
+{
+    // Names prefer the localized strings, so also wait for an advertised
+    // LOCALE and its chased STRINGS — grace-bounded once everything else
+    // is cached, building anyway when it lapses (a refusing device would
+    // otherwise never appear) with object_name fallbacks. Waiting for
+    // the LOCALE itself matters: the GALAXY counts LOCALE after its
+    // CONTROLs, so the main gate passes before the LOCALE is read and
+    // locale_strings would still be zero here.
+    if (strings_pending) {
+        auto const [it, first] = strings_deadline_.try_emplace(entity_id, now_ns + STRINGS_GRACE_NS);
+        if (first || (now_ns < it->second)) {
+            return false;
+        }
+    }
+    strings_deadline_.erase(entity_id);
+    return true;
+}
+
+auto WidgetBridge::widgets_of(EntityModel const& model, Eui64 const& entity_id) -> EntityWidgets
+{
+    auto entity = model.bare_entity(entity_id);
+    for (auto const* raw : model.controls) {
+        auto spec = model.control_spec(*raw);
         apply_labels(entity.entity_model_id, spec);
         entity.widgets.push_back(std::move(spec));
     }
-
-    for (auto const* raw : matrices) {
+    for (auto const* raw : model.selectors) {
+        if (raw->data.size() < DescriptorSignalSelector::LENGTH) {
+            continue;
+        }
+        auto spec = model.selector_spec(*raw);
+        apply_labels(entity.entity_model_id, spec);
+        entity.widgets.push_back(std::move(spec));
+    }
+    for (auto const* raw : model.matrices) {
         if (raw->data.size() < DescriptorMatrix::LENGTH) {
             continue;
         }
-        DescriptorMatrix desc{};
-        span_load_padded(desc, make_const_span(raw->data));
-
-        WidgetSpec spec;
-        spec.control_index = raw->index;
-        spec.is_matrix = true;
-        spec.symbol = symbol_of(DESCRIPTOR_MATRIX, raw->index);
-        spec.mfr_name = localized_of(desc.localized_description.get());
-        spec.authored_name = std::string{desc.object_name.as_string_view()};
-        spec.name = display_name(desc.localized_description.get(), desc.object_name.as_string_view());
-        if (spec.name.empty()) {
-            spec.name = spec.symbol;
-        }
-        spec.matrix_width = desc.width.get();
-        spec.matrix_height = desc.height.get();
-        auto const bits = unpack_control_value_type(desc.control_value_type.get());
-        spec.matrix_value_type = bits.value_type;
-
-        // The value_details trailer is a linear entry (min/max/step/
-        // default + unit) — stage it into a CONTROL shape and reuse the
-        // linear projection for the cell metadata.
-        DescriptorControl staged{};
-        staged.control_value_type = desc.control_value_type.get();
-        staged.number_of_values = desc.number_of_values.get();
-        staged.values_offset = std::uint16_t(DescriptorControl::LENGTH);
-        auto const values_at = std::max<std::size_t>(desc.values_offset.get(), DescriptorMatrix::LENGTH);
-        if (raw->data.size() > values_at) {
-            auto const n = std::min<std::size_t>(raw->data.size() - values_at, DescriptorControl::MAX_VALUE_DETAILS);
-            std::memcpy(staged.value_details.data(), raw->data.data() + values_at, n);
-        }
-        auto const cell = project_control(staged);
-        spec.projection.kind = WidgetKind::matrix;
-        spec.projection.value_type = bits.value_type;
-        spec.projection.read_only = bits.read_only;
-        spec.projection.minimum = cell.minimum;
-        spec.projection.maximum = cell.maximum;
-        spec.projection.step = cell.step;
-        spec.projection.default_value = cell.default_value;
-        spec.projection.unit_code = cell.unit_code;
-        spec.projection.unit_multiplier = cell.unit_multiplier;
-        spec.projection.current.assign(std::size_t(spec.matrix_width) * spec.matrix_height, cell.default_value);
+        auto spec = model.matrix_spec(*raw);
         if (labels_ != nullptr) {
             spec.row_labels = labels_->matrix_row_labels(entity.entity_model_id, spec.control_index, spec.matrix_height);
         }
         entity.widgets.push_back(std::move(spec));
     }
-
     std::sort(entity.widgets.begin(), entity.widgets.end(), [](WidgetSpec const& a, WidgetSpec const& b) {
         auto const rank = [](WidgetSpec const& w) { return w.is_matrix ? 2 : (w.is_selector ? 1 : 0); };
         if (rank(a) != rank(b)) {
@@ -1123,87 +1486,77 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
         }
         return a.control_index < b.control_index;
     });
+    return entity;
+}
 
-    auto const [it, inserted] = entities_.insert_or_assign(entity_id, std::move(entity));
-    (void)inserted;
+void WidgetBridge::install_entity(Eui64 const& entity_id, EntityWidgets entity, std::int64_t const now_ns)
+{
+    auto& installed = entities_.insert_or_assign(entity_id, std::move(entity)).first->second;
 
     // Live updates from other controllers, from now on.
-    ControllerAction reg{};
-    reg.kind = ControllerActionKind::RegisterUnsolicited;
-    reg.request.talker_entity_id = entity_id;
-    ctrl_.dispatch(reg, now_ns);
+    ctrl_.dispatch(registration_of(entity_id), now_ns);
 
     // Start the chunked grid loads (one region in flight per matrix).
-    for (auto& w : it->second.widgets) {
+    for (auto& w : installed.widgets) {
         if (w.is_matrix) {
             request_matrix_chunk(entity_id, w, now_ns);
         }
     }
+    announce_entity(installed);
+}
 
-    broadcast(message_entity(it->second));
-    for (auto const& iface : it->second.interfaces) {
-        broadcast(message_interface(it->second, iface));
+void WidgetBridge::announce_entity(EntityWidgets const& entity)
+{
+    broadcast(message_entity(entity));
+    for (auto const& iface : entity.interfaces) {
+        broadcast(message_interface(entity, iface));
     }
-    if (it->second.jumbo()) {
+    if (entity.jumbo()) {
         // A rebuilt jumbo entity invalidates whatever groups clients had
         // open (indices may have renumbered) — they re-open on demand.
         for (auto& [slot, client] : clients_) {
-            client.open_groups.erase(entity_id.to_uint64());
+            client.open_groups.erase(entity.entity_id.to_uint64());
         }
-        for (auto const& frame : message_groups(it->second)) {
+        for (auto const& frame : message_groups(entity)) {
             broadcast(frame);
         }
     } else {
-        for (auto const& w : it->second.widgets) {
-            broadcast(message_widget(it->second, w));
+        for (auto const& w : entity.widgets) {
+            broadcast(message_widget(entity, w));
         }
     }
-    broadcast(message_entity_done(it->second));
-    return true;
+    broadcast(message_entity_done(entity));
 }
 
-void WidgetBridge::apply_labels(std::uint64_t entity_model_id, WidgetSpec& spec)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+namespace {
+
+/// The option labels of selector @p spec, from @p labels where it has one
+/// for the option's place.
+void label_selector_options(WidgetLabelProvider& labels, std::uint64_t const entity_model_id, WidgetSpec& spec)
+{
     auto& p = spec.projection;
-    if (labels_ == nullptr) {
+    // Selector options are source-list positions; the provider labels
+    // them positionally (option value == position).
+    if (p.options.empty()) {
         return;
     }
-
-    if (spec.is_selector) {
-        // Selector options are source-list positions; the provider labels
-        // them positionally (option value == position).
-        if (p.options.empty()) {
-            return;
-        }
-        auto const enumerated = labels_->options_for(entity_model_id, spec.control_index, true);
-        if (enumerated.empty()) {
-            return;
-        }
-        for (std::size_t position = 0; (position < p.options.size()) && (position < p.option_labels.size()); ++position) {
-            for (auto const& option : enumerated) {
-                if (option.value == double(position)) {
-                    p.option_labels[position] = option.label;
-                    break;
-                }
-            }
-        }
-        return;
-    }
-
-    if (p.count != 1) {
-        return;
-    }
-    // Only single-value integer linear projections (slider, toggle, or a
-    // grid-derived select) can carry a schema enumeration; selector-family
-    // controls already own their options.
-    bool const linear_integer = p.value_type <= atdecc::aem::CONTROL_LINEAR_UINT64;
-    if ((!linear_integer) || (p.kind == WidgetKind::opaque) || (p.kind == WidgetKind::text)) {
-        return;
-    }
-    auto const enumerated = labels_->options_for(entity_model_id, spec.control_index, false);
+    auto const enumerated = labels.options_for(entity_model_id, spec.control_index, true);
     if (enumerated.empty()) {
         return;
     }
+    for (std::size_t position = 0; (position < p.options.size()) && (position < p.option_labels.size()); ++position) {
+        for (auto const& option : enumerated) {
+            if (option.value == double(position)) {
+                p.option_labels[position] = option.label;
+                break;
+            }
+        }
+    }
+}
+
+/// @p p becomes a select over exactly the values of @p enumerated.
+void set_enumerated_options(ControlProjection& p, std::span<WidgetOption const> const enumerated)
+{
     // An authoritative enumeration beats the range heuristic: this
     // control is a select over exactly these values, however wide the
     // range looked (the GALAXY's delay-integration type has 162).
@@ -1216,6 +1569,41 @@ void WidgetBridge::apply_labels(std::uint64_t entity_model_id, WidgetSpec& spec)
         p.options.push_back(option.value);
         p.option_labels.push_back(option.label);
     }
+}
+
+/// Control @p spec becomes a labelled select when @p labels enumerates its
+/// values.
+void label_enumerated_control(WidgetLabelProvider& labels, std::uint64_t const entity_model_id, WidgetSpec& spec)
+{
+    auto& p = spec.projection;
+    if (p.count != 1) {
+        return;
+    }
+    // Only single-value integer linear projections (slider, toggle, or a
+    // grid-derived select) can carry a schema enumeration; selector-family
+    // controls already own their options.
+    bool const linear_integer = p.value_type <= atdecc::aem::CONTROL_LINEAR_UINT64;
+    if ((!linear_integer) || (p.kind == WidgetKind::opaque) || (p.kind == WidgetKind::text)) {
+        return;
+    }
+    auto const enumerated = labels.options_for(entity_model_id, spec.control_index, false);
+    if (!enumerated.empty()) {
+        set_enumerated_options(p, enumerated);
+    }
+}
+
+}  // namespace
+
+void WidgetBridge::apply_labels(std::uint64_t entity_model_id, WidgetSpec& spec)
+{
+    if (labels_ == nullptr) {
+        return;
+    }
+    if (spec.is_selector) {
+        label_selector_options(*labels_, entity_model_id, spec);
+        return;
+    }
+    label_enumerated_control(*labels_, entity_model_id, spec);
 }
 
 // ---- WS ---------------------------------------------------------------------
@@ -1321,6 +1709,137 @@ void WidgetBridge::handle_client_get(
     ctrl_.dispatch(action, now_ns);
 }
 
+auto WidgetBridge::widget_at(Eui64 const& entity_id, WidgetAddress const address, std::uint16_t const index) -> WidgetSpec*
+{
+    auto const it = entities_.find(entity_id);
+    if (it == entities_.end()) {
+        return nullptr;
+    }
+    switch (address) {
+        case WidgetAddress::control:
+            return it->second.find(index);
+        case WidgetAddress::selector:
+            return it->second.find_selector(index);
+        case WidgetAddress::matrix:
+            return it->second.find_matrix(index);
+    }
+    return nullptr;
+}
+
+namespace {
+
+/// What a client's "set" comes to: the action to dispatch, or the reason it
+/// is refused.
+using SetOutcome = std::expected<ControllerAction, char const*>;
+
+/// The octets a command carries after its header.
+using CommandValues = decltype(StreamRequest::control_values);
+
+/// @p v onto @p out, most significant octet first.
+void push16(CommandValues& out, std::uint16_t const v)
+{
+    out.push_back(std::uint8_t(v >> 8));
+    out.push_back(std::uint8_t(v & 0xFF));
+}
+
+/// The region header of the one cell at @p column and @p row onto @p out.
+void push_cell_region(CommandValues& out, std::uint16_t const column, std::uint16_t const row)
+{
+    push16(out, column);
+    push16(out, row);
+    push16(out, 1);  // width
+    push16(out, 1);  // height
+    push16(out, 1);  // rep off, horizontal, count 1
+    push16(out, 0);  // item_offset
+}
+
+/// The SET_MATRIX of cell @p cell (row * width + column) of matrix @p spec
+/// to the value @p encoded holds.
+auto matrix_cell_action(
+    Eui64 const& id,
+    WidgetSpec const& spec,
+    std::size_t const cell,
+    statusbar::sg14::inplace_vector<std::uint8_t, 8> const& encoded) -> ControllerAction
+{
+    auto action = action_on(ControllerActionKind::SetMatrix, id, spec.control_index);
+    push_cell_region(
+        action.request.control_values, std::uint16_t(cell % spec.matrix_width), std::uint16_t(cell / spec.matrix_width));
+    for (auto const b : encoded) {
+        action.request.control_values.push_back(b);
+    }
+    return action;
+}
+
+/// A client's "set" of one cell of matrix @p spec.
+auto matrix_set_action(Eui64 const& id, WidgetSpec const& spec, std::int64_t const cell, std::span<double const> const values)
+    -> SetOutcome
+{
+    // One crosspoint: `at` addresses the cell (row * width + column),
+    // one value, range-checked against the cell metadata.
+    auto const cells = std::size_t(spec.matrix_width) * spec.matrix_height;
+    if ((values.size() != 1) || (cell < 0) || (std::size_t(cell) >= cells) || (values[0] < spec.projection.minimum) ||
+        (values[0] > spec.projection.maximum)) {
+        return std::unexpected{"cell or value out of range"};
+    }
+    auto const encoded = encode_linear_element(spec.matrix_value_type, values[0]);
+    if (!encoded.has_value()) {
+        return std::unexpected{"unsupported matrix value type"};
+    }
+    return matrix_cell_action(id, spec, std::size_t(cell), *encoded);
+}
+
+/// The SET_SIGNAL_SELECTOR of selector @p spec to @p source.
+auto source_action(Eui64 const& id, WidgetSpec const& spec, SignalSource const& source) -> ControllerAction
+{
+    auto action = action_on(ControllerActionKind::SetSignalSelector, id, spec.control_index);
+    action.request.signal_type = source.signal_type.get();
+    action.request.signal_index = source.signal_index.get();
+    action.request.signal_output = source.signal_output.get();
+    return action;
+}
+
+/// A client's "set" of selector @p spec.
+auto selector_set_action(Eui64 const& id, WidgetSpec const& spec, std::span<double const> const values) -> SetOutcome
+{
+    // The value is an index into the authored source list.
+    if ((values.size() != 1) || (values[0] < 0.0) || (values[0] >= double(spec.sources.size())) ||
+        (values[0] != double(std::int64_t(values[0])))) {
+        return std::unexpected{"not an authored source index"};
+    }
+    return source_action(id, spec, spec.sources[std::size_t(values[0])]);
+}
+
+/// A client's "set" of control @p spec.
+auto control_set_action(Eui64 const& id, WidgetSpec const& spec, std::span<double const> const values) -> SetOutcome
+{
+    auto const encoded = encode_control_values(spec.descriptor, values);
+    if (!encoded.has_value()) {
+        return std::unexpected{"values out of range or wrong shape"};
+    }
+    auto action = action_on(ControllerActionKind::SetControl, id, spec.control_index);
+    action.request.control_values = *encoded;
+    return action;
+}
+
+/// A client's "set" of widget @p spec of entity @p id to @p values; @p cell
+/// is the cell meant when the widget is a matrix.
+auto set_action(Eui64 const& id, WidgetSpec const& spec, std::int64_t const cell, std::span<double const> const values)
+    -> SetOutcome
+{
+    if (spec.projection.read_only) {
+        return std::unexpected{"read-only control"};
+    }
+    if (spec.is_matrix) {
+        return matrix_set_action(id, spec, cell, values);
+    }
+    if (spec.is_selector) {
+        return selector_set_action(id, spec, values);
+    }
+    return control_set_action(id, spec, values);
+}
+
+}  // namespace
+
 void WidgetBridge::handle_client_set(
     std::size_t slot,
     std::uint64_t entity_id,
@@ -1329,100 +1848,22 @@ void WidgetBridge::handle_client_set(
     std::int64_t cell,
     std::span<double const> values,
     std::int64_t now_ns)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+{
     Eui64 id{};
     id.from_uint64(entity_id);
-    auto const it = entities_.find(id);
-    WidgetSpec* spec = nullptr;
-    if (it != entities_.end()) {
-        switch (address) {
-            case WidgetAddress::control:
-                spec = it->second.find(std::uint16_t(control_index));
-                break;
-            case WidgetAddress::selector:
-                spec = it->second.find_selector(std::uint16_t(control_index));
-                break;
-            case WidgetAddress::matrix:
-                spec = it->second.find_matrix(std::uint16_t(control_index));
-                break;
-        }
-    }
+    auto const* const spec = widget_at(id, address, std::uint16_t(control_index));
     if (spec == nullptr) {
         send_to(slot, message_error("unknown control", id, control_index));
         return;
     }
-    if (spec->projection.read_only) {
-        send_to(slot, message_error("read-only control", id, control_index));
-        return;
+    auto const action = set_action(id, *spec, cell, values);
+    if (action.has_value()) {
+        // The confirming `value` broadcast comes from the SET response —
+        // the device is the source of truth, not the request.
+        ctrl_.dispatch(*action, now_ns);
+    } else {
+        send_to(slot, message_error(action.error(), id, control_index));
     }
-
-    if (address == WidgetAddress::matrix) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
-        // One crosspoint: `at` addresses the cell (row * width + column),
-        // one value, range-checked against the cell metadata.
-        auto const cells = std::size_t(spec->matrix_width) * spec->matrix_height;
-        if ((values.size() != 1) || (cell < 0) || (std::size_t(cell) >= cells) || (values[0] < spec->projection.minimum) ||
-            (values[0] > spec->projection.maximum)) {
-            send_to(slot, message_error("cell or value out of range", id, control_index));
-            return;
-        }
-        auto const encoded = encode_linear_element(spec->matrix_value_type, values[0]);
-        if (!encoded.has_value()) {
-            send_to(slot, message_error("unsupported matrix value type", id, control_index));
-            return;
-        }
-        ControllerAction action{};
-        action.kind = ControllerActionKind::SetMatrix;
-        action.request.talker_entity_id = id;
-        action.request.desc_index = std::uint16_t(control_index);
-        auto push16 = [&](std::uint16_t v) {
-            action.request.control_values.push_back(std::uint8_t(v >> 8));
-            action.request.control_values.push_back(std::uint8_t(v & 0xFF));
-        };
-        push16(std::uint16_t(std::size_t(cell) % spec->matrix_width));  // column
-        push16(std::uint16_t(std::size_t(cell) / spec->matrix_width));  // row
-        push16(1);                                                      // width
-        push16(1);                                                      // height
-        push16(1);                                                      // rep off, horizontal, count 1
-        push16(0);                                                      // item_offset
-        for (auto const b : *encoded) {
-            action.request.control_values.push_back(b);
-        }
-        ctrl_.dispatch(action, now_ns);
-        return;
-    }
-
-    if (address == WidgetAddress::selector) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
-        // The value is an index into the authored source list.
-        if ((values.size() != 1) || (values[0] < 0.0) || (values[0] >= double(spec->sources.size())) ||
-            (values[0] != double(std::int64_t(values[0])))) {
-            send_to(slot, message_error("not an authored source index", id, control_index));
-            return;
-        }
-        auto const& source = spec->sources[std::size_t(values[0])];
-        ControllerAction action{};
-        action.kind = ControllerActionKind::SetSignalSelector;
-        action.request.talker_entity_id = id;
-        action.request.desc_index = std::uint16_t(control_index);
-        action.request.signal_type = source.signal_type.get();
-        action.request.signal_index = source.signal_index.get();
-        action.request.signal_output = source.signal_output.get();
-        ctrl_.dispatch(action, now_ns);
-        return;
-    }
-
-    auto const encoded = encode_control_values(spec->descriptor, values);
-    if (!encoded.has_value()) {
-        send_to(slot, message_error("values out of range or wrong shape", id, control_index));
-        return;
-    }
-    ControllerAction action{};
-    action.kind = ControllerActionKind::SetControl;
-    action.request.talker_entity_id = id;
-    action.request.desc_index = std::uint16_t(control_index);
-    action.request.control_values = *encoded;
-    ctrl_.dispatch(action, now_ns);
-    // The confirming `value` broadcast comes from the SET_CONTROL
-    // response — the device is the source of truth, not the request.
 }
 
 void WidgetBridge::handle_client_rename(
@@ -1470,58 +1911,86 @@ void WidgetBridge::handle_client_rename(
     ctrl_.dispatch(action, now_ns);
 }
 
-void WidgetBridge::handle_name_response(Eui64 const& entity_id, std::span<std::uint8_t const> response)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+namespace {
+
+/// The header of a SET_NAME body that names an object_name (name_index 0);
+/// nullopt for a body too short to hold the header and the name, or of
+/// another name.
+auto name_header_of(std::span<std::uint8_t const> const response) -> std::optional<AemNameCommandPayload>
+{
     // The SET_NAME echo: 8-byte name header + the 64-byte name.
     if (response.size() < (AemNameCommandPayload::LENGTH + AtdeccString::LENGTH)) {
-        return;
+        return std::nullopt;
     }
     AemNameCommandPayload hdr{};
     span_load(hdr, response.first(AemNameCommandPayload::LENGTH));
-    if (hdr.name_index.get() != 0) {
+    return hdr.name_index.get() == 0 ? std::optional{hdr} : std::nullopt;
+}
+
+/// The name a SET_NAME body carries after its header.
+auto object_name_of(std::span<std::uint8_t const> const response) -> std::string
+{
+    AtdeccString name{};
+    std::memcpy(&name, response.data() + AemNameCommandPayload::LENGTH, sizeof name);
+    return std::string{name.as_string_view()};
+}
+
+/// The widget of descriptor @p index of @p type in @p entity; nullptr when
+/// it has none or @p type is not a kind a widget is made of.
+auto widget_of_descriptor(EntityWidgets& entity, std::uint16_t const type, std::uint16_t const index) -> WidgetSpec*
+{
+    switch (type) {
+        case DESCRIPTOR_CONTROL:
+            return entity.find(index);
+        case DESCRIPTOR_SIGNAL_SELECTOR:
+            return entity.find_selector(index);
+        case DESCRIPTOR_MATRIX:
+            return entity.find_matrix(index);
+        default:
+            return nullptr;
+    }
+}
+
+/// The object_name a SET_NAME answered with becomes that of @p spec; true
+/// when the name the widget shows changed with it.
+auto rename_widget(WidgetSpec& spec, std::string const& object_name) -> bool
+{
+    // An empty SET_NAME cleared the entity back to its authored name (the
+    // response echoes the command, so the effective name is ours to know).
+    auto const effective = object_name.empty() ? spec.authored_name : object_name;
+    if ((!spec.is_selector) && (!spec.is_matrix)) {
+        spec.descriptor.object_name = AtdeccString{effective};
+    }
+    // Re-resolve the display preference — sticker, else manufacturer
+    // name, else the symbol. Unchanged stays quiet: a rename arrives
+    // twice (the completion AND the entity's unsolicited echo of the
+    // same command), and the second would otherwise re-broadcast an
+    // identical spec.
+    auto const display = !effective.empty() ? effective : (!spec.mfr_name.empty() ? spec.mfr_name : spec.symbol);
+    if (display == spec.name) {
+        return false;
+    }
+    spec.name = display;
+    return true;
+}
+
+}  // namespace
+
+void WidgetBridge::handle_name_response(Eui64 const& entity_id, std::span<std::uint8_t const> response)
+{
+    auto const hdr = name_header_of(response);
+    if (!hdr.has_value()) {
         return;
     }
     auto const entity_it = entities_.find(entity_id);
     if (entity_it == entities_.end()) {
         return;
     }
-    WidgetSpec* spec = nullptr;
-    switch (hdr.descriptor_type.get()) {
-        case DESCRIPTOR_CONTROL:
-            spec = entity_it->second.find(hdr.descriptor_index.get());
-            break;
-        case DESCRIPTOR_SIGNAL_SELECTOR:
-            spec = entity_it->second.find_selector(hdr.descriptor_index.get());
-            break;
-        case DESCRIPTOR_MATRIX:
-            spec = entity_it->second.find_matrix(hdr.descriptor_index.get());
-            break;
-        default:
-            break;
+    auto* const spec = widget_of_descriptor(entity_it->second, hdr->descriptor_type.get(), hdr->descriptor_index.get());
+    if ((spec != nullptr) && rename_widget(*spec, object_name_of(response))) {
+        // Fan the updated spec out.
+        broadcast_scoped(entity_id, *spec, message_widget(entity_it->second, *spec));
     }
-    if (spec == nullptr) {
-        return;
-    }
-    AtdeccString name{};
-    std::memcpy(&name, response.data() + AemNameCommandPayload::LENGTH, sizeof name);
-    // An empty SET_NAME cleared the entity back to its authored name (the
-    // response echoes the command, so the effective name is ours to know).
-    auto const object_name = std::string{name.as_string_view()};
-    auto const effective = object_name.empty() ? spec->authored_name : object_name;
-    if ((!spec->is_selector) && (!spec->is_matrix)) {
-        spec->descriptor.object_name = AtdeccString{effective};
-    }
-    // Re-resolve the display preference — sticker, else manufacturer
-    // name, else the symbol — and fan the updated spec out. Unchanged
-    // stays quiet: a rename arrives twice (the completion AND the
-    // entity's unsolicited echo of the same command), and the second
-    // would otherwise re-broadcast an identical spec.
-    auto const display = !effective.empty() ? effective : (!spec->mfr_name.empty() ? spec->mfr_name : spec->symbol);
-    if (display == spec->name) {
-        return;
-    }
-    spec->name = display;
-    broadcast_scoped(entity_id, *spec, message_widget(entity_it->second, *spec));
 }
 
 // ---- outbound ---------------------------------------------------------------
@@ -1704,42 +2173,66 @@ void WidgetBridge::request_interface_descriptor(Eui64 const& entity_id, Interfac
     ctrl_.dispatch(action, now_ns);
 }
 
-void WidgetBridge::handle_interface_descriptor_response(Eui64 const& entity_id, std::span<std::uint8_t const> response)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+namespace {
+
+/// The AVB_INTERFACE descriptor a READ_DESCRIPTOR body carries; nullopt for
+/// a body that is too short or carries another descriptor.
+auto interface_descriptor_of(std::span<std::uint8_t const> const response) -> std::optional<DescriptorAvbInterface>
+{
     // AemReadDescriptorResponsePayload header, then the descriptor, which
     // names its own type and index.
     if (response.size() < (AemReadDescriptorResponsePayload::LENGTH + DescriptorAvbInterface::MINIMUM_LENGTH)) {
-        return;
+        return std::nullopt;
     }
-    auto const payload = response.subspan(AemReadDescriptorResponsePayload::LENGTH);
     DescriptorAvbInterface d{};
-    span_load_padded(d, payload);
-    if (d.descriptor_type.get() != DESCRIPTOR_AVB_INTERFACE) {
-        return;
-    }
-    auto const entity_it = entities_.find(entity_id);
-    if (entity_it == entities_.end()) {
-        return;
-    }
-    auto& entity = entity_it->second;
-    auto const index = d.descriptor_index.get();
+    span_load_padded(d, response.subspan(AemReadDescriptorResponsePayload::LENGTH));
+    return d.descriptor_type.get() == DESCRIPTOR_AVB_INTERFACE ? std::optional{d} : std::nullopt;
+}
+
+/// The interface of AVB_INTERFACE @p index of @p entity; nullptr when it
+/// has none.
+auto interface_at(EntityWidgets& entity, std::uint16_t const index) -> InterfaceInfo*
+{
     auto const it = std::find_if(
         entity.interfaces.begin(), entity.interfaces.end(), [index](InterfaceInfo const& i) { return i.index == index; });
-    if (it == entity.interfaces.end()) {
-        return;
-    }
-    InterfaceInfo& iface = *it;
-    InterfaceInfo const before = iface;
-    fill_interface_fields(iface, d);
-    bool const changed = (before.mac != iface.mac) || (before.clock_identity != iface.clock_identity) ||
+    return it == entity.interfaces.end() ? nullptr : &*it;
+}
+
+/// Whether a field the AVB_INTERFACE descriptor gives differs between
+/// @p before and @p iface.
+auto descriptor_fields_differ(InterfaceInfo const& before, InterfaceInfo const& iface) -> bool
+{
+    return (before.mac != iface.mac) || (before.clock_identity != iface.clock_identity) ||
         (before.interface_flags != iface.interface_flags) || (before.priority1 != iface.priority1) ||
         (before.clock_class != iface.clock_class) || (before.offset_scaled_log_variance != iface.offset_scaled_log_variance) ||
         (before.clock_accuracy != iface.clock_accuracy) || (before.priority2 != iface.priority2) ||
         (before.domain_number != iface.domain_number) || (before.log_sync_interval != iface.log_sync_interval) ||
         (before.log_announce_interval != iface.log_announce_interval) ||
         (before.log_pdelay_interval != iface.log_pdelay_interval) || (before.port_number != iface.port_number);
-    if (changed) {
-        broadcast(message_interface(entity, iface));
+}
+
+}  // namespace
+
+auto WidgetBridge::refill_interface_fields(InterfaceInfo& iface, DescriptorAvbInterface const& d) -> bool
+{
+    InterfaceInfo const before = iface;
+    fill_interface_fields(iface, d);
+    return descriptor_fields_differ(before, iface);
+}
+
+void WidgetBridge::handle_interface_descriptor_response(Eui64 const& entity_id, std::span<std::uint8_t const> response)
+{
+    auto const d = interface_descriptor_of(response);
+    if (!d.has_value()) {
+        return;
+    }
+    auto const entity_it = entities_.find(entity_id);
+    if (entity_it == entities_.end()) {
+        return;
+    }
+    auto* const iface = interface_at(entity_it->second, d->descriptor_index.get());
+    if ((iface != nullptr) && refill_interface_fields(*iface, *d)) {
+        broadcast(message_interface(entity_it->second, *iface));
     }
 }
 
@@ -1757,33 +2250,35 @@ void WidgetBridge::pump_avb_info(std::int64_t now_ns)
     }
 }
 
-void WidgetBridge::handle_avb_info_response(Eui64 const& entity_id, std::span<std::uint8_t const> response)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+namespace {
+
+/// The payload of a GET_AVB_INFO body; nullopt for a body too short for it.
+auto avb_info_of(std::span<std::uint8_t const> const response) -> std::optional<AemAvbInfoPayload>
+{
     if (response.size() < AemAvbInfoPayload::LENGTH) {
-        return;
+        return std::nullopt;
     }
     AemAvbInfoPayload p{};
     span_load(p, response.first(AemAvbInfoPayload::LENGTH));
-    auto const entity_it = entities_.find(entity_id);
-    if (entity_it == entities_.end()) {
-        return;
-    }
-    auto& entity = entity_it->second;
-    auto const index = p.descriptor_index.get();
-    auto const it = std::find_if(
-        entity.interfaces.begin(), entity.interfaces.end(), [index](InterfaceInfo const& i) { return i.index == index; });
-    if (it == entity.interfaces.end()) {
-        return;
-    }
-    InterfaceInfo& iface = *it;
-    InterfaceInfo const before = iface;
+    return p;
+}
+
+/// The live gPTP state @p p carries into @p iface.
+void set_avb_info(InterfaceInfo& iface, AemAvbInfoPayload const& p)
+{
     iface.live = true;
     iface.gptp_grandmaster_id = p.gptp_grandmaster_id.to_eui64();
     iface.propagation_delay = p.propagation_delay.get();
     iface.gptp_domain_number = static_cast<std::uint8_t>(p.gptp_domain_number);
     iface.avb_flags = static_cast<std::uint8_t>(p.flags);
+}
+
+/// The @p count MSRP mappings that follow the payload in the GET_AVB_INFO
+/// body @p response become those of @p iface, as far as the body holds
+/// them whole.
+void read_msrp_mappings(InterfaceInfo& iface, std::span<std::uint8_t const> const response, std::size_t const count)
+{
     iface.msrp_mappings.clear();
-    auto const count = p.msrp_mappings_count.get();
     for (std::size_t i = 0; i < count; ++i) {
         auto const at = AemAvbInfoPayload::LENGTH + (i * 4);
         if ((at + 4) > response.size()) {
@@ -1794,11 +2289,35 @@ void WidgetBridge::handle_avb_info_response(Eui64 const& entity_id, std::span<st
              .priority = response[at + 1],
              .vlan_id = static_cast<std::uint16_t>((response[at + 2] << 8U) | response[at + 3])});
     }
-    bool const changed = (!before.live) || (before.gptp_grandmaster_id != iface.gptp_grandmaster_id) ||
+}
+
+/// @p iface takes the live state of the GET_AVB_INFO body @p response,
+/// whose payload is @p p; true when the clients have to be told of it.
+auto take_avb_info(InterfaceInfo& iface, AemAvbInfoPayload const& p, std::span<std::uint8_t const> const response) -> bool
+{
+    InterfaceInfo const before = iface;
+    set_avb_info(iface, p);
+    read_msrp_mappings(iface, response, p.msrp_mappings_count.get());
+    return (!before.live) || (before.gptp_grandmaster_id != iface.gptp_grandmaster_id) ||
         (before.propagation_delay != iface.propagation_delay) || (before.gptp_domain_number != iface.gptp_domain_number) ||
         (before.avb_flags != iface.avb_flags) || (before.msrp_mappings.size() != iface.msrp_mappings.size());
-    if (changed) {
-        broadcast(message_avb_info(entity, iface));
+}
+
+}  // namespace
+
+void WidgetBridge::handle_avb_info_response(Eui64 const& entity_id, std::span<std::uint8_t const> response)
+{
+    auto const p = avb_info_of(response);
+    if (!p.has_value()) {
+        return;
+    }
+    auto const entity_it = entities_.find(entity_id);
+    if (entity_it == entities_.end()) {
+        return;
+    }
+    auto* const iface = interface_at(entity_it->second, p->descriptor_index.get());
+    if ((iface != nullptr) && take_avb_info(*iface, *p, response)) {
+        broadcast(message_avb_info(entity_it->second, *iface));
     }
 }
 
@@ -2244,11 +2763,16 @@ auto WidgetBridge::message_departed(Eui64 const& entity_id) -> std::string
     return out;
 }
 
-auto WidgetBridge::message_groups(EntityWidgets const& e) const -> std::vector<std::string>
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
-    // Group names in first-widget order with their widget counts; the
-    // block-less remainder rides under "" (the client's Misc bucket).
-    std::vector<std::pair<std::string, std::size_t>> groups;
+namespace {
+
+/// A group's name and how many widgets it holds.
+using GroupCount = std::pair<std::string, std::size_t>;
+
+/// Group names in first-widget order with their widget counts; the
+/// block-less remainder rides under "" (the client's Misc bucket).
+auto group_counts(EntityWidgets const& e) -> std::vector<GroupCount>
+{
+    std::vector<GroupCount> groups;
     std::map<std::string_view, std::size_t> at;  // views into groups' keys
     for (auto const& w : e.widgets) {
         auto const [it, inserted] = at.try_emplace(w.group, groups.size());
@@ -2258,6 +2782,61 @@ auto WidgetBridge::message_groups(EntityWidgets const& e) const -> std::vector<s
             ++groups[it->second].second;
         }
     }
+    return groups;
+}
+
+/// The start of "groups" frame @p seq of @p entity_id, up to its open array
+/// of groups.
+void begin_groups_frame(JsonWriter& w, Eui64 const& entity_id, std::int64_t const seq)
+{
+    w.begin_object();
+    w.field("op", "groups");
+    w.field_hex64("entity", entity_id.to_uint64());
+    w.field("seq", seq);
+    w.begin_array("groups");
+}
+
+/// Groups from the front of @p rest into the open array of @p w, until
+/// @p out, which @p w writes to, holds @p target octets; @p rest is left
+/// at the first group not written.
+void write_group_entries(JsonWriter& w, std::string const& out, std::span<GroupCount const>& rest, std::size_t const target)
+{
+    while ((!rest.empty()) && (out.size() < target)) {
+        w.begin_object();
+        w.field("name", rest.front().first);
+        w.field("count", std::int64_t(rest.front().second));
+        w.end_object();
+        rest = rest.subspan(1);
+    }
+}
+
+/// The end of a "groups" frame; @p last says no frame follows it.
+void end_groups_frame(JsonWriter& w, bool const last)
+{
+    w.end_array();
+    w.field("last", last);
+    w.end_object();
+}
+
+/// "groups" frame @p seq of @p entity_id: groups from the front of @p rest
+/// until the frame holds @p target octets. @p rest is left at the first
+/// group the frame does not hold.
+auto groups_frame(Eui64 const& entity_id, std::int64_t const seq, std::span<GroupCount const>& rest, std::size_t const target)
+    -> std::string
+{
+    std::string out;
+    JsonWriter w{out};
+    begin_groups_frame(w, entity_id, seq);
+    write_group_entries(w, out, rest, target);
+    end_groups_frame(w, rest.empty());
+    return out;
+}
+
+}  // namespace
+
+auto WidgetBridge::message_groups(EntityWidgets const& e) const -> std::vector<std::string>
+{
+    auto const groups = group_counts(e);
     // A jumbo device's summary (the nadia-CP proxy: ~600 CONTROL_BLOCKs)
     // can far exceed the per-connection tx buffer, and ws_send refuses an
     // oversize payload permanently — so the summary ships as a sequence
@@ -2266,27 +2845,9 @@ auto WidgetBridge::message_groups(EntityWidgets const& e) const -> std::vector<s
     // crosses it still fits.
     std::size_t const target = std::min<std::size_t>(2048, max_ws_payload_ > 512 ? max_ws_payload_ - 256 : 512);
     std::vector<std::string> frames;
-    std::size_t i = 0;
-    std::int64_t seq = 0;
-    while ((i < groups.size()) || frames.empty()) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
-        std::string out;
-        JsonWriter w{out};
-        w.begin_object();
-        w.field("op", "groups");
-        w.field_hex64("entity", e.entity_id.to_uint64());
-        w.field("seq", seq++);
-        w.begin_array("groups");
-        while ((i < groups.size()) && (out.size() < target)) {
-            w.begin_object();
-            w.field("name", groups[i].first);
-            w.field("count", std::int64_t(groups[i].second));
-            w.end_object();
-            ++i;
-        }
-        w.end_array();
-        w.field("last", i >= groups.size());
-        w.end_object();
-        frames.push_back(std::move(out));
+    std::span<GroupCount const> rest{groups};
+    while ((!rest.empty()) || frames.empty()) {
+        frames.push_back(groups_frame(e.entity_id, std::int64_t(frames.size()), rest, target));
     }
     return frames;
 }

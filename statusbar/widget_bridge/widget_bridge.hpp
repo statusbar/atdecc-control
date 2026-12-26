@@ -243,6 +243,23 @@ class WidgetBridge : public http::WsEndpoint
     /// A completed command or an unsolicited notification, to the handler
     /// of its command.
     void route_event(atdecc_tools::ControllerEvent const& event, std::int64_t now_ns);
+    /// A completed command, to the handler of its command.
+    void route_completed(atdecc_tools::CommandCompletedEvent const& completed, std::int64_t now_ns);
+    /// A completed GET_AVB_INFO, READ_DESCRIPTOR, selector or matrix
+    /// command, to its handler when it succeeded; false for any other
+    /// command.
+    auto route_state_answer(atdecc_tools::CommandCompletedEvent const& completed) -> bool;
+    /// Unsolicited registration is confirmed: the entity's grids, control
+    /// values and AVB interfaces are read again.
+    void reread_after_registration(ieee::Eui64 const& entity_id, std::int64_t now_ns);
+    /// What a completed GET_CONTROL means for the entity's sweep: the
+    /// control it waits for is done, asked for again, or given up.
+    void follow_sweep(atdecc_tools::CommandCompletedEvent const& completed);
+    /// A completed GET_CONTROL or SET_CONTROL: its values are taken, or
+    /// the clients are told which control was refused or not reached.
+    void route_control_answer(atdecc_tools::CommandCompletedEvent const& completed);
+    /// An unsolicited notification, to the handler of its command.
+    void route_unsolicited(atdecc_tools::UnsolicitedEvent const& unsolicited, std::int64_t now_ns);
     /// What an event means for a control held as not known: an unsolicited
     /// value has its descriptor read again (reread_unknown_control), and a
     /// CONTROL descriptor that was read is taken
@@ -272,10 +289,20 @@ class WidgetBridge : public http::WsEndpoint
     };
     void handle_control_response(
         ieee::Eui64 const& entity_id, std::uint8_t aem_status, std::span<std::uint8_t const> response, ValueSource source);
+    /// The values a CONTROL answered with become the widget's and the
+    /// clients are told, unless @p source lets an unchanged value stay
+    /// quiet.
+    void take_control_values(ieee::Eui64 const& entity_id, WidgetSpec& spec, std::vector<double> const& values, ValueSource source);
     void start_control_sweep(EntityWidgets& entity);
     void pump_control_sweeps(std::int64_t now_ns);
     void handle_selector_response(ieee::Eui64 const& entity_id, std::span<std::uint8_t const> response);
     void handle_matrix_response(ieee::Eui64 const& entity_id, std::span<std::uint8_t const> response, bool from_get);
+    /// The region of a GET_MATRIX or SET_MATRIX body (@p region_bytes: the
+    /// region header, then the values) goes into the grid of @p spec, the
+    /// clients are told its cells, and a chunk of the first load asks for
+    /// the next.
+    void take_matrix_region(
+        ieee::Eui64 const& entity_id, WidgetSpec& spec, std::span<std::uint8_t const> region_bytes, bool from_get);
     void request_matrix_chunk(ieee::Eui64 const& entity_id, WidgetSpec& spec, std::int64_t now_ns);
     void reconcile_entities(std::int64_t now_ns);
     /// Entities no longer in @p live are announced as departed and dropped.
@@ -296,6 +323,23 @@ class WidgetBridge : public http::WsEndpoint
     /// while a descriptor it waits for (ENTITY, CONFIGURATION, what the
     /// counts list, the strings) is not cached.
     auto build_entity(ieee::Eui64 const& entity_id, std::int64_t now_ns) -> bool;
+    /// What one build of an entity's widgets reads from the descriptors
+    /// cached for it. It is defined beside build_entity().
+    struct EntityModel;
+    /// Whether a build may go on: true when @p strings_pending is false,
+    /// and when the wait for the entity's LOCALE and STRINGS, which starts
+    /// when they are first found missing, has lasted STRINGS_GRACE_NS.
+    auto strings_settled(ieee::Eui64 const& entity_id, bool strings_pending, std::int64_t now_ns) -> bool;
+    /// The entity and its widgets as @p model has them, with the labels of
+    /// the label provider: controls, then selectors, then matrices.
+    auto widgets_of(EntityModel const& model, ieee::Eui64 const& entity_id) -> EntityWidgets;
+    /// A built entity takes its place among the entities: the bridge
+    /// registers for its unsolicited notifications, its grids start to
+    /// load, and the clients are told of it.
+    void install_entity(ieee::Eui64 const& entity_id, EntityWidgets entity, std::int64_t now_ns);
+    /// Every client is told of @p entity: the entity, its interfaces, its
+    /// widgets (or its groups when it is jumbo), and that it is done.
+    void announce_entity(EntityWidgets const& entity);
     void apply_labels(std::uint64_t entity_model_id, WidgetSpec& spec);
 
     void send_to(std::size_t slot, std::string message);
@@ -330,6 +374,9 @@ class WidgetBridge : public http::WsEndpoint
     [[nodiscard]] static auto address_of(JsonMessage const& msg) -> WidgetAddress;
     void handle_client_get(
         std::size_t slot, std::uint64_t entity_id, std::int64_t control_index, WidgetAddress address, std::int64_t now_ns);
+    /// The widget @p address and @p index name in @p entity_id; nullptr
+    /// when the bridge has built no such entity or it has no such widget.
+    [[nodiscard]] auto widget_at(ieee::Eui64 const& entity_id, WidgetAddress address, std::uint16_t index) -> WidgetSpec*;
     void handle_client_set(
         std::size_t slot,
         std::uint64_t entity_id,
@@ -406,6 +453,8 @@ class WidgetBridge : public http::WsEndpoint
     void handle_control_descriptor_response(ieee::Eui64 const& entity_id, std::span<std::uint8_t const> response);
     /// The descriptor's gPTP port fields (everything but the name) into @p iface.
     static void fill_interface_fields(InterfaceInfo& iface, atdecc::aem::DescriptorAvbInterface const& d);
+    /// fill_interface_fields(), and whether a field changed with it.
+    static auto refill_interface_fields(InterfaceInfo& iface, atdecc::aem::DescriptorAvbInterface const& d) -> bool;
     void pump_avb_info(std::int64_t now_ns);
     void handle_avb_info_response(ieee::Eui64 const& entity_id, std::span<std::uint8_t const> response);
     [[nodiscard]] static auto message_interface(EntityWidgets const& e, InterfaceInfo const& iface) -> std::string;
