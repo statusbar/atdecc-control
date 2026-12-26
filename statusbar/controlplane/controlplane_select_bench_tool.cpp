@@ -2,14 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 // Pattern-selection benchmark over a synthetic control-point address space,
-// comparing regex / linear scan / raw trie / SQLite — and, since M2, the real
+// comparing regex / linear scan / raw trie — and, since M2, the real
 // PathAdaptor implementation (docs/history/PLAN.md §4.7).
 //
 // With --check the tool exits non-zero unless the real PathAdaptor selects
 // the 256-of-10k pattern in under 10 us — the M2 acceptance criterion.
 // Enforcement is limited to optimized builds; the hit-count correctness
 // check applies always.
-#include "sqlite3.h"
 #include "statusbar/controlplane/controlplane.hpp"
 
 #include <algorithm>
@@ -66,18 +65,22 @@ static void build_paths()
 // ---------- segment interning ----------
 static uint64_t const NUMTAG = 1ull << 63;
 static unordered_map<string, uint64_t> g_symtab;
-static uint64_t intern(string const& s)
+// True when `s` is not empty and holds only decimal digits.
+static bool is_number(string const& s)
 {
     bool num = !s.empty();
     for (char c : s) {
-        if (c < '0' || c > '9') {
+        if ((c < '0') || (c > '9')) {
             num = false;
             break;
         }
     }
-    if (num) {
-        return NUMTAG | (uint64_t)stoull(s);
-    }
+    return num;
+}
+// The id of a segment that is not a number: its place in the symbol table,
+// which it joins when it is new.
+static uint64_t symbol_id(string const& s)
+{
     auto it = g_symtab.find(s);
     if (it != g_symtab.end()) {
         return it->second;
@@ -85,6 +88,13 @@ static uint64_t intern(string const& s)
     uint64_t id = g_symtab.size() + 1;
     g_symtab[s] = id;
     return id;
+}
+static uint64_t intern(string const& s)
+{
+    if (is_number(s)) {
+        return NUMTAG | (uint64_t)stoull(s);
+    }
+    return symbol_id(s);
 }
 static vector<string> split(string const& p)
 {
@@ -122,7 +132,7 @@ static vector<Seg> make_selector(vector<string> const& pat)
 {
     vector<Seg> s;
     for (auto& p : pat) {
-        if (p == "\\d+" || p == "#") {
+        if ((p == "\\d+") || (p == "#")) {
             s.push_back({Seg::ANYINT, 0});
         } else if (p == "*") {
             s.push_back({Seg::ANY, 0});
@@ -197,257 +207,282 @@ static void trie_walk(uint32_t n, vector<Seg> const& sel, size_t d, vector<int32
 
 namespace cp = statusbar::controlplane;
 
-// ---------- main ----------
-int main(int argc, char** argv)
+// ---------- timing ----------
+static int const REPS = 200;
+
+// Milliseconds taken by `reps` calls of `body`.
+template <typename Body>
+static double time_reps(int reps, Body body)
 {
-    bool check = argc > 1 && string(argv[1]) == "--check";
-    build_paths();
-    size_t const N = g_paths.size();
-    g_segs.reserve(N);
+    auto const t0 = Clock::now();
+    for (int r = 0; r < reps; ++r) {
+        body();
+    }
+    return ms(t0, Clock::now());
+}
+
+// ---------- setup ----------
+
+// The interned segments of one path.
+static vector<uint64_t> interned_segments(string const& path)
+{
+    vector<uint64_t> v;
+    for (auto& s : split(path)) {
+        v.push_back(intern(s));
+    }
+    return v;
+}
+
+// Intern every path's segments and build the reference trie over them.
+static void build_reference_index()
+{
+    g_segs.reserve(g_paths.size());
     for (auto& p : g_paths) {
-        vector<uint64_t> v;
-        for (auto& s : split(p)) {
-            v.push_back(intern(s));
-        }
-        g_segs.push_back(std::move(v));
+        g_segs.push_back(interned_segments(p));
     }
     trie_build();
-    printf("control points: %zu\n", N);
+}
 
-    // address map as in ControlPlane: std::map<string, id>
+// The address map as in ControlPlane: std::map<string, id>.
+static map<string, uint32_t> build_address_map()
+{
     map<string, uint32_t> addr_map;
-    for (size_t i = 0; i < N; ++i) {
+    for (size_t i = 0; i < g_paths.size(); ++i) {
         addr_map[g_paths[i]] = (uint32_t)i;
     }
+    return addr_map;
+}
 
-    // sqlite: in-memory, columns per segment + full path
-    sqlite3* db = nullptr;
-    sqlite3_open(":memory:", &db);
-    sqlite3_exec(db, "PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;", 0, 0, 0);
-    sqlite3_exec(
-        db,
-        "CREATE TABLE cp(id INTEGER PRIMARY KEY, path TEXT, depth INT,"
-        " s0 TEXT, s1 INT, s2 TEXT, s3 INT, s4 TEXT);",
-        0,
-        0,
-        0);
-    sqlite3_exec(db, "BEGIN", 0, 0, 0);
-    {
-        sqlite3_stmt* ins;
-        sqlite3_prepare_v2(db, "INSERT INTO cp VALUES(?,?,?,?,?,?,?,?)", -1, &ins, 0);
-        for (size_t i = 0; i < N; ++i) {
-            auto sv = split(g_paths[i]);
-            sqlite3_reset(ins);
-            sqlite3_bind_int64(ins, 1, (sqlite3_int64)i);
-            sqlite3_bind_text(ins, 2, g_paths[i].c_str(), -1, SQLITE_STATIC);
-            sqlite3_bind_int(ins, 3, (int)sv.size());
-            for (int c = 0; c < 5; ++c) {
-                if (c < (int)sv.size()) {
-                    if (c == 1 || c == 3) {
-                        sqlite3_bind_int(ins, 4 + c, atoi(sv[c].c_str()));
-                    } else {
-                        sqlite3_bind_text(ins, 4 + c, sv[c].c_str(), -1, SQLITE_TRANSIENT);
-                    }
-                } else {
-                    sqlite3_bind_null(ins, 4 + c);
-                }
-            }
-            sqlite3_step(ins);
-        }
-        sqlite3_finalize(ins);
-    }
-    sqlite3_exec(db, "COMMIT", 0, 0, 0);
-    sqlite3_exec(db, "CREATE INDEX ix ON cp(s0, s2, depth);", 0, 0, 0);
-    sqlite3_exec(db, "ANALYZE", 0, 0, 0);
+// True for a path of the form /input/<n>/gain, the paths every bench selects.
+static bool is_input_gain_path(string const& p)
+{
+    return (p.rfind("/input/", 0) == 0) && (p.size() > 5) && (p.compare(p.size() - 5, 5, "/gain") == 0) &&
+        (count(p.begin(), p.end(), '/') == 3);
+}
 
-    int const REPS = 200;
-    string const rx_pat = "/input/\\d+/gain";
-    string const glob_pat = "/input/*/gain";
-    auto sel = make_selector({"input", "\\d+", "gain"});
-
+// How many paths every bench should select.
+static size_t count_expected_matches()
+{
     size_t expect = 0;
     for (auto& p : g_paths) {
-        if (p.rfind("/input/", 0) == 0 && p.size() > 5 && p.compare(p.size() - 5, 5, "/gain") == 0 &&
-            count(p.begin(), p.end(), '/') == 3) {
+        if (is_input_gain_path(p)) {
             ++expect;
         }
     }
+    return expect;
+}
+
+// Build the address space and the reference index, and print their sizes.
+// Returns how many paths every bench should select.
+static size_t prepare_address_space()
+{
+    build_paths();
+    build_reference_index();
+    printf("control points: %zu\n", g_paths.size());
+    size_t const expect = count_expected_matches();
     printf("expected matches: %zu\n\n", expect);
+    return expect;
+}
 
-    // A. std::regex construction cost
-    {
-        auto t0 = Clock::now();
-        for (int r = 0; r < REPS; ++r) {
-            regex re(rx_pat);
-            (void)re;
-        }
-        auto t1 = Clock::now();
-        printf("A0 std::regex construction        %8.1f us/op\n", ms(t0, t1) * 1000.0 / REPS);
-    }
-    // A. std::regex full scan (ControlPlane's getAddressesForRegex)
-    {
+// ---------- reference benches ----------
+
+// A0. std::regex construction cost
+static void bench_regex_construction(string const& rx_pat)
+{
+    double const t = time_reps(REPS, [&] {
         regex re(rx_pat);
-        size_t hits = 0;
-        auto t0 = Clock::now();
-        for (int r = 0; r < REPS; ++r) {
-            set<uint32_t> out;
-            for (auto& kv : addr_map) {
-                if (regex_match(kv.first, re)) {
-                    out.insert(kv.second);
-                }
-            }
-            hits = out.size();
-        }
-        auto t1 = Clock::now();
-        printf("A1 std::regex scan over map       %8.1f us/op  (%zu hits)\n", ms(t0, t1) * 1000.0 / REPS, hits);
-    }
-    // B. precompiled selector, linear scan over interned segments
-    {
-        size_t hits = 0;
-        auto t0 = Clock::now();
-        for (int r = 0; r < REPS; ++r) {
-            vector<int32_t> out;
-            for (size_t i = 0; i < N; ++i) {
-                auto const& sv = g_segs[i];
-                if (sv.size() != sel.size()) {
-                    continue;
-                }
-                bool ok = true;
-                for (size_t d = 0; d < sel.size(); ++d) {
-                    if (!seg_match(sel[d], sv[d])) {
-                        ok = false;
-                        break;
-                    }
-                }
-                if (ok) {
-                    out.push_back((int32_t)i);
-                }
-            }
-            hits = out.size();
-        }
-        auto t1 = Clock::now();
-        printf("B  selector linear scan           %8.1f us/op  (%zu hits)\n", ms(t0, t1) * 1000.0 / REPS, hits);
-    }
-    // C. trie walk
-    {
-        size_t hits = 0;
-        auto t0 = Clock::now();
-        for (int r = 0; r < REPS; ++r) {
-            vector<int32_t> out;
-            trie_walk(0, sel, 0, out);
-            hits = out.size();
-        }
-        auto t1 = Clock::now();
-        printf("C  trie walk                      %8.1f us/op  (%zu hits)\n", ms(t0, t1) * 1000.0 / REPS, hits);
-    }
-    // D1. sqlite indexed prepared statement
-    {
-        sqlite3_stmt* st;
-        sqlite3_prepare_v2(db, "SELECT id FROM cp WHERE s0=? AND s2=? AND depth=3", -1, &st, 0);
-        size_t hits = 0;
-        auto t0 = Clock::now();
-        for (int r = 0; r < REPS; ++r) {
-            sqlite3_reset(st);
-            sqlite3_bind_text(st, 1, "input", -1, SQLITE_STATIC);
-            sqlite3_bind_text(st, 2, "gain", -1, SQLITE_STATIC);
-            vector<int32_t> out;
-            while (sqlite3_step(st) == SQLITE_ROW) {
-                out.push_back(sqlite3_column_int(st, 0));
-            }
-            hits = out.size();
-        }
-        auto t1 = Clock::now();
-        sqlite3_finalize(st);
-        printf("D1 sqlite indexed prepared stmt   %8.1f us/op  (%zu hits)\n", ms(t0, t1) * 1000.0 / REPS, hits);
-    }
-    // D2. sqlite GLOB full scan
-    {
-        sqlite3_stmt* st;
-        sqlite3_prepare_v2(db, "SELECT id FROM cp WHERE path GLOB ?", -1, &st, 0);
-        size_t hits = 0;
-        auto t0 = Clock::now();
-        for (int r = 0; r < REPS; ++r) {
-            sqlite3_reset(st);
-            sqlite3_bind_text(st, 1, glob_pat.c_str(), -1, SQLITE_STATIC);
-            vector<int32_t> out;
-            while (sqlite3_step(st) == SQLITE_ROW) {
-                out.push_back(sqlite3_column_int(st, 0));
-            }
-            hits = out.size();
-        }
-        auto t1 = Clock::now();
-        sqlite3_finalize(st);
-        printf("D2 sqlite GLOB full scan          %8.1f us/op  (%zu hits)\n", ms(t0, t1) * 1000.0 / REPS, hits);
-    }
-    // E. single point lookup for reference
-    {
-        sqlite3_stmt* st;
-        sqlite3_prepare_v2(db, "SELECT id FROM cp WHERE path=?", -1, &st, 0);
-        sqlite3_exec(db, "CREATE INDEX ixp ON cp(path)", 0, 0, 0);
-        string const one = "/input/137/gain";
-        uint32_t volatile sink = 0;
-        auto t0 = Clock::now();
-        for (int r = 0; r < REPS * 50; ++r) {
-            auto it = addr_map.find(one);
-            sink += it->second;
-        }
-        auto t1 = Clock::now();
-        for (int r = 0; r < REPS * 50; ++r) {
-            sqlite3_reset(st);
-            sqlite3_bind_text(st, 1, one.c_str(), -1, SQLITE_STATIC);
-            if (sqlite3_step(st) == SQLITE_ROW) {
-                sink += sqlite3_column_int(st, 0);
-            }
-        }
-        auto t2 = Clock::now();
-        sqlite3_finalize(st);
-        printf("\nE1 std::map<string> point lookup  %8.0f ns/op\n", ms(t0, t1) * 1e6 / (REPS * 50));
-        printf("E2 sqlite indexed point lookup    %8.0f ns/op\n", ms(t1, t2) * 1e6 / (REPS * 50));
-    }
-    sqlite3_close(db);
+        (void)re;
+    });
+    printf("A0 std::regex construction        %8.1f us/op\n", t * 1000.0 / REPS);
+}
 
-    // F. the real PathAdaptor: trie walk to a Selector, and point lookup
-    double f_pattern_us = 0;
-    size_t f_hits = 0;
-    {
-        cp::PathAdaptorBuilder builder(N);
-        for (size_t i = 0; i < N; ++i) {
-            builder.map(g_paths[i], (cp::ControlPointId)i);
+// The ids of the addresses that match `re` (ControlPlane's getAddressesForRegex).
+static set<uint32_t> regex_scan(map<string, uint32_t> const& addr_map, regex const& re)
+{
+    set<uint32_t> out;
+    for (auto& kv : addr_map) {
+        if (regex_match(kv.first, re)) {
+            out.insert(kv.second);
         }
-        auto adaptor = builder.build();
-
-        auto t0 = Clock::now();
-        for (int r = 0; r < REPS; ++r) {
-            auto s = adaptor.resolve_pattern("/input/#/gain");
-            f_hits = s.count();
-        }
-        auto t1 = Clock::now();
-        f_pattern_us = ms(t0, t1) * 1000.0 / REPS;
-
-        uint32_t volatile sink = 0;
-        auto t2 = Clock::now();
-        for (int r = 0; r < REPS * 50; ++r) {
-            sink += *adaptor.resolve("/input/137/gain");
-        }
-        auto t3 = Clock::now();
-        printf("\nF  PathAdaptor resolve_pattern    %8.1f us/op  (%zu hits)\n", f_pattern_us, f_hits);
-        printf("   PathAdaptor point resolve      %8.0f ns/op\n", ms(t2, t3) * 1e6 / (REPS * 50));
     }
+    return out;
+}
 
-    if (f_hits != expect) {
-        printf("CHECK FAIL: PathAdaptor found %zu hits, expected %zu\n", f_hits, expect);
+// A1. std::regex full scan
+static void bench_regex_scan(map<string, uint32_t> const& addr_map, string const& rx_pat)
+{
+    regex re(rx_pat);
+    size_t hits = 0;
+    double const t = time_reps(REPS, [&] { hits = regex_scan(addr_map, re).size(); });
+    printf("A1 std::regex scan over map       %8.1f us/op  (%zu hits)\n", t * 1000.0 / REPS, hits);
+}
+
+// A. both std::regex benches
+static void run_regex_benches(map<string, uint32_t> const& addr_map)
+{
+    string const rx_pat = "/input/\\d+/gain";
+    bench_regex_construction(rx_pat);
+    bench_regex_scan(addr_map, rx_pat);
+}
+
+// True when the interned segments `sv` are exactly what `sel` selects.
+static bool selector_matches(vector<Seg> const& sel, vector<uint64_t> const& sv)
+{
+    if (sv.size() != sel.size()) {
+        return false;
+    }
+    for (size_t d = 0; d < sel.size(); ++d) {
+        if (!seg_match(sel[d], sv[d])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The ids of the control points `sel` selects, by a scan over all of them.
+static vector<int32_t> linear_scan(vector<Seg> const& sel)
+{
+    vector<int32_t> out;
+    for (size_t i = 0; i < g_segs.size(); ++i) {
+        if (selector_matches(sel, g_segs[i])) {
+            out.push_back((int32_t)i);
+        }
+    }
+    return out;
+}
+
+// B. precompiled selector, linear scan over interned segments
+static void bench_linear_scan(vector<Seg> const& sel)
+{
+    size_t hits = 0;
+    double const t = time_reps(REPS, [&] { hits = linear_scan(sel).size(); });
+    printf("B  selector linear scan           %8.1f us/op  (%zu hits)\n", t * 1000.0 / REPS, hits);
+}
+
+// C. trie walk
+static void bench_trie_walk(vector<Seg> const& sel)
+{
+    size_t hits = 0;
+    double const t = time_reps(REPS, [&] {
+        vector<int32_t> out;
+        trie_walk(0, sel, 0, out);
+        hits = out.size();
+    });
+    printf("C  trie walk                      %8.1f us/op  (%zu hits)\n", t * 1000.0 / REPS, hits);
+}
+
+// B and C. both benches over the precompiled selector
+static void run_selector_benches()
+{
+    auto const sel = make_selector({"input", "\\d+", "gain"});
+    bench_linear_scan(sel);
+    bench_trie_walk(sel);
+}
+
+// E1. single point lookup for reference
+static void bench_map_point_lookup(map<string, uint32_t> const& addr_map)
+{
+    string const one = "/input/137/gain";
+    uint32_t volatile sink = 0;
+    double const t = time_reps(REPS * 50, [&] { sink += addr_map.find(one)->second; });
+    printf("\nE1 std::map<string> point lookup  %8.0f ns/op\n", t * 1e6 / (REPS * 50));
+}
+
+// A to E. every bench that does not use the real PathAdaptor
+static void run_reference_benches()
+{
+    auto const addr_map = build_address_map();
+    run_regex_benches(addr_map);
+    run_selector_benches();
+    bench_map_point_lookup(addr_map);
+}
+
+// ---------- the real PathAdaptor ----------
+
+// What one pattern resolve cost and how many control points it selected.
+struct PatternResult
+{
+    double us_per_op = 0;
+    size_t hits = 0;
+};
+
+// The real PathAdaptor over every path.
+static auto build_path_adaptor()
+{
+    cp::PathAdaptorBuilder builder(g_paths.size());
+    for (size_t i = 0; i < g_paths.size(); ++i) {
+        builder.map(g_paths[i], (cp::ControlPointId)i);
+    }
+    return builder.build();
+}
+
+// The trie walk to a Selector.
+template <typename Adaptor>
+static PatternResult bench_resolve_pattern(Adaptor const& adaptor)
+{
+    PatternResult result;
+    double const t = time_reps(REPS, [&] { result.hits = adaptor.resolve_pattern("/input/#/gain").count(); });
+    result.us_per_op = t * 1000.0 / REPS;
+    return result;
+}
+
+// Nanoseconds for one point lookup.
+template <typename Adaptor>
+static double bench_point_resolve(Adaptor const& adaptor)
+{
+    uint32_t volatile sink = 0;
+    double const t = time_reps(REPS * 50, [&] { sink += *adaptor.resolve("/input/137/gain"); });
+    return t * 1e6 / (REPS * 50);
+}
+
+// F. the real PathAdaptor: trie walk to a Selector, and point lookup
+static PatternResult bench_path_adaptor()
+{
+    auto const adaptor = build_path_adaptor();
+    PatternResult const result = bench_resolve_pattern(adaptor);
+    double const point_ns = bench_point_resolve(adaptor);
+    printf("\nF  PathAdaptor resolve_pattern    %8.1f us/op  (%zu hits)\n", result.us_per_op, result.hits);
+    printf("   PathAdaptor point resolve      %8.0f ns/op\n", point_ns);
+    return result;
+}
+
+// ---------- the checks ----------
+
+// The exit code for the speed bound that --check asks for.
+static int speed_check([[maybe_unused]] double pattern_us)
+{
+#ifdef NDEBUG
+    if (pattern_us > 10.0) {
+        printf("CHECK FAIL: resolve_pattern %.1f us/op exceeds the 10 us acceptance bound\n", pattern_us);
+        return 1;
+    }
+    printf("CHECK OK\n");
+#else
+    printf("CHECK SKIPPED (unoptimized build)\n");
+#endif
+    return 0;
+}
+
+// The tool's exit code: 1 when the real PathAdaptor selected the wrong number
+// of control points or, with `check`, took too long.
+static int exit_code_for(PatternResult const& real, size_t expect, bool check)
+{
+    if (real.hits != expect) {
+        printf("CHECK FAIL: PathAdaptor found %zu hits, expected %zu\n", real.hits, expect);
         return 1;
     }
     if (check) {
-#ifdef NDEBUG
-        if (f_pattern_us > 10.0) {
-            printf("CHECK FAIL: resolve_pattern %.1f us/op exceeds the 10 us acceptance bound\n", f_pattern_us);
-            return 1;
-        }
-        printf("CHECK OK\n");
-#else
-        printf("CHECK SKIPPED (unoptimized build)\n");
-#endif
+        return speed_check(real.us_per_op);
     }
     return 0;
+}
+
+// ---------- main ----------
+int main(int argc, char** argv)
+{
+    bool const check = (argc > 1) && (string(argv[1]) == "--check");
+    size_t const expect = prepare_address_space();
+    run_reference_benches();
+    PatternResult const real = bench_path_adaptor();
+    return exit_code_for(real, expect, check);
 }

@@ -48,28 +48,24 @@ add_dependencies(run-all-benches run-controlplane-fanout-bench)
 add_test(NAME statusbar/controlplane/fanout_bench_check
          COMMAND controlplane_fanout_bench_tool --check)
 
-# The selection bench compares trie/linear/regex against a SQLite baseline; it
-# only builds where SQLite3 is available (macOS SDK and Debian both ship it).
-find_package(SQLite3)
-if(SQLite3_FOUND)
-  add_executable(controlplane_select_bench_tool
-                 ${CMAKE_CURRENT_LIST_DIR}/controlplane_select_bench_tool.cpp)
-  target_link_libraries(controlplane_select_bench_tool PRIVATE statusbar
-                                                               SQLite3::SQLite3)
-  set_target_properties(
-    controlplane_select_bench_tool
-    PROPERTIES OUTPUT_NAME statusbar-controlplane-select-bench)
+# The selection bench compares the real PathAdaptor against regex, a linear scan
+# and a raw trie over the same synthetic address space.
+add_executable(controlplane_select_bench_tool
+               ${CMAKE_CURRENT_LIST_DIR}/controlplane_select_bench_tool.cpp)
+target_link_libraries(controlplane_select_bench_tool PRIVATE statusbar)
+set_target_properties(
+  controlplane_select_bench_tool PROPERTIES OUTPUT_NAME
+                                            statusbar-controlplane-select-bench)
 
-  add_custom_target(
-    run-controlplane-select-bench
-    COMMAND $<TARGET_FILE:controlplane_select_bench_tool>
-    DEPENDS controlplane_select_bench_tool
-    USES_TERMINAL VERBATIM)
-  add_dependencies(run-all-benches run-controlplane-select-bench)
+add_custom_target(
+  run-controlplane-select-bench
+  COMMAND $<TARGET_FILE:controlplane_select_bench_tool>
+  DEPENDS controlplane_select_bench_tool
+  USES_TERMINAL VERBATIM)
+add_dependencies(run-all-benches run-controlplane-select-bench)
 
-  # Regression gate: PathAdaptor must select 256 of 10k control points in under
-  # 10 us (the M2 acceptance criterion; enforced in optimized builds,
-  # correctness of the hit count enforced always).
-  add_test(NAME statusbar/controlplane/select_bench_check
-           COMMAND controlplane_select_bench_tool --check)
-endif()
+# Regression gate: PathAdaptor must select 256 of 10k control points in under 10
+# us (the M2 acceptance criterion; enforced in optimized builds, correctness of
+# the hit count enforced always).
+add_test(NAME statusbar/controlplane/select_bench_check
+         COMMAND controlplane_select_bench_tool --check)

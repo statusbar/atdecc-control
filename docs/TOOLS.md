@@ -417,10 +417,8 @@ costs more than 100 ns. ctest runs it as
 
 Pattern selection over a synthetic address space of about 10,000 paths
 (`/input/N/...` and `/output/N/...` with EQ bands): `std::regex`
-construction and scan, a linear selector scan, a raw trie walk, SQLite
-(indexed prepared statement, GLOB scan, point lookup), and the real
-`controlplane::PathAdaptor`. It always fails when
-`resolve_pattern("/input/#/gain")` finds the wrong number of points;
-`--check` also fails when that call takes more than 10 µs. It needs
-SQLite3 and is only built where CMake finds it. ctest runs it as
-`statusbar/controlplane/select_bench_check`.
+construction and scan, a linear selector scan, a raw trie walk, a
+`std::map` point lookup, and the real `controlplane::PathAdaptor`. It
+always fails when `resolve_pattern("/input/#/gain")` finds the wrong
+number of points; `--check` also fails when that call takes more than
+10 µs. ctest runs it as `statusbar/controlplane/select_bench_check`.
