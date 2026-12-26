@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <utility>
 
 namespace statusbar::widget_bridge {
@@ -18,38 +19,111 @@ using ieee::Eui64;
 
 namespace {
 constexpr std::size_t MAX_RESPONSE = 2048;  ///< descriptors incl. trailers fit comfortably
-}
 
-OfflineControllerService::OfflineControllerService(std::vector<std::uint8_t> blob)
-    : blob_{std::move(blob)}
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
-    auto storage = DescriptorStorage::create(std::span<std::uint8_t const>{blob_});
-    if (!storage.has_value()) {
-        return;
-    }
-    handler_ = std::make_unique<nanoavb::DescriptorStorageHandler>(*storage);
-    handler_->manage_object_names();  // SET_NAME renames stick (RAM, like SETs)
-    model_ = std::make_unique<nanoavb::AemEntityModel>(*handler_, *storage);
-
-    // The "discovered" entity, from the blob's own ENTITY descriptor.
-    auto const entity_blob = storage->get_descriptor(0, DESCRIPTOR_ENTITY, 0);
+/// The blob's own ENTITY descriptor; nothing when the blob has none or
+/// a short one.
+auto entity_descriptor(DescriptorStorage const& storage) -> std::optional<DescriptorEntity>
+{
+    auto const entity_blob = storage.get_descriptor(0, DESCRIPTOR_ENTITY, 0);
     if ((!entity_blob.has_value()) || (entity_blob->size() < DescriptorEntity::LENGTH)) {
-        handler_.reset();
-        model_.reset();
-        return;
+        return std::nullopt;
     }
     DescriptorEntity desc{};
     span_load_padded(desc, *entity_blob);
-    // Generated blobs author entity_id zero (a live entity patches its
-    // own in at serve time); offline synthesizes a stable identity from
-    // the model id so clients never see the invalid all-zero EUI-64.
+    return desc;
+}
+
+/// The identity the offline entity is known by. Generated blobs author
+/// entity_id zero (a live entity patches its own in at serve time);
+/// offline synthesizes a stable identity from the model id so clients
+/// never see the invalid all-zero EUI-64.
+auto offline_entity_id(DescriptorEntity const& desc) -> Eui64
+{
     auto entity_id = desc.entity_id;
     if (entity_id.to_uint64() == 0) {
         entity_id.from_uint64(desc.entity_model_id.to_uint64());
     }
-    entity_.adpdu.init_entity_available(entity_id, 31);
-    entity_.adpdu.entity_model_id = desc.entity_model_id;
-    entity_.valid = true;
+    return entity_id;
+}
+
+/// Fills in the "discovered" entity from the blob's ENTITY descriptor.
+void fill_discovered(DiscoveredEntity& entity, DescriptorEntity const& desc)
+{
+    entity.adpdu.init_entity_available(offline_entity_id(desc), 31);
+    entity.adpdu.entity_model_id = desc.entity_model_id;
+    entity.valid = true;
+}
+
+/// The payload of a READ_DESCRIPTOR command for one descriptor.
+auto read_descriptor_payload(std::uint16_t desc_type, std::uint16_t desc_index) -> std::vector<std::uint8_t>
+{
+    AemReadDescriptorCommandPayload sent{};
+    sent.descriptor_type = desc_type;
+    sent.descriptor_index = desc_index;
+    std::vector<std::uint8_t> bytes(AemReadDescriptorCommandPayload::LENGTH);
+    span_store(std::span<std::uint8_t>{bytes}, sent);
+    return bytes;
+}
+
+/// Serves a READ_DESCRIPTOR against the model: the response goes into
+/// @p response, the descriptor after the response's own head, and the
+/// status comes back.
+auto serve_read_descriptor(
+    nanoavb::AemEntityModel const& model, std::uint16_t desc_type, std::uint16_t desc_index, std::vector<std::uint8_t>& response)
+    -> std::uint8_t
+{
+    std::array<std::uint8_t, MAX_RESPONSE> out{};
+    auto const n = model.get_descriptor_for_wire(
+        DescriptorRef{.configuration_index = 0, .descriptor_type = desc_type, .descriptor_index = desc_index},
+        std::span<std::uint8_t>{out}.subspan(AemReadDescriptorResponsePayload::LENGTH));
+    response.assign(out.begin(), out.begin() + long(AemReadDescriptorResponsePayload::LENGTH + n));
+    return n > 0 ? AEM_STATUS_SUCCESS : AEM_STATUS_NO_SUCH_DESCRIPTOR;
+}
+
+/// One source as the triple a selector command carries.
+auto signal_source(std::uint16_t signal_type, std::uint16_t signal_index, std::uint16_t signal_output) -> SignalSource
+{
+    SignalSource source{};
+    source.signal_type = signal_type;
+    source.signal_index = signal_index;
+    source.signal_output = signal_output;
+    return source;
+}
+
+/// A SET_SIGNAL_SELECTOR payload choosing @p source for one selector.
+auto selector_payload(std::uint16_t desc_index, SignalSource const& source) -> AemSignalSelectorPayload
+{
+    AemSignalSelectorPayload payload{};
+    payload.descriptor_type = DESCRIPTOR_SIGNAL_SELECTOR;
+    payload.descriptor_index = desc_index;
+    payload.source = source;
+    return payload;
+}
+
+}  // namespace
+
+OfflineControllerService::OfflineControllerService(std::vector<std::uint8_t> blob)
+    : blob_{std::move(blob)}
+{
+    auto storage = DescriptorStorage::create(std::span<std::uint8_t const>{blob_});
+    if (!storage.has_value()) {
+        return;
+    }
+    make_model(*storage);
+    auto const desc = entity_descriptor(*storage);
+    if (!desc.has_value()) {
+        handler_.reset();
+        model_.reset();
+        return;
+    }
+    fill_discovered(entity_, *desc);
+}
+
+void OfflineControllerService::make_model(DescriptorStorage const& storage)
+{
+    handler_ = std::make_unique<nanoavb::DescriptorStorageHandler>(storage);
+    handler_->manage_object_names();  // SET_NAME renames stick (RAM, like SETs)
+    model_ = std::make_unique<nanoavb::AemEntityModel>(*handler_, storage);
 }
 
 OfflineControllerService::~OfflineControllerService() = default;
@@ -130,28 +204,22 @@ auto OfflineControllerService::send_aem_command(
 }
 
 auto OfflineControllerService::read_descriptor(Eui64 const& target, std::uint16_t desc_type, std::uint16_t desc_index) -> bool
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+{
     if ((!valid()) || (target != entity_.adpdu.entity_id)) {
         return false;
     }
+    queue_read_descriptor(desc_type, desc_index);
+    return true;
+}
+
+void OfflineControllerService::queue_read_descriptor(std::uint16_t desc_type, std::uint16_t desc_index)
+{
     Pending pending;
     pending.is_read_descriptor = true;
     pending.command = AEM_COMMAND_READ_DESCRIPTOR;
-
-    AemReadDescriptorCommandPayload sent{};
-    sent.descriptor_type = desc_type;
-    sent.descriptor_index = desc_index;
-    pending.sent_payload.resize(AemReadDescriptorCommandPayload::LENGTH);
-    span_store(std::span<std::uint8_t>{pending.sent_payload}, sent);
-
-    std::array<std::uint8_t, MAX_RESPONSE> out{};
-    auto const n = model_->get_descriptor_for_wire(
-        DescriptorRef{.configuration_index = 0, .descriptor_type = desc_type, .descriptor_index = desc_index},
-        std::span<std::uint8_t>{out}.subspan(AemReadDescriptorResponsePayload::LENGTH));
-    pending.status = n > 0 ? AEM_STATUS_SUCCESS : AEM_STATUS_NO_SUCH_DESCRIPTOR;
-    pending.response.assign(out.begin(), out.begin() + long(AemReadDescriptorResponsePayload::LENGTH + n));
+    pending.sent_payload = read_descriptor_payload(desc_type, desc_index);
+    pending.status = serve_read_descriptor(*model_, desc_type, desc_index, pending.response);
     pending_.push_back(std::move(pending));
-    return true;
 }
 
 auto OfflineControllerService::register_unsolicited(Eui64 const& target, atdecc::AemCommandCompletion completion) -> bool
@@ -170,16 +238,11 @@ auto OfflineControllerService::set_signal_selector(
     std::uint16_t signal_index,
     std::uint16_t signal_output,
     atdecc::AemCommandCompletion completion) -> bool
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+{
     if ((!valid()) || (target != entity_.adpdu.entity_id)) {
         return false;
     }
-    AemSignalSelectorPayload payload{};
-    payload.descriptor_type = DESCRIPTOR_SIGNAL_SELECTOR;
-    payload.descriptor_index = desc_index;
-    payload.source.signal_type = signal_type;
-    payload.source.signal_index = signal_index;
-    payload.source.signal_output = signal_output;
+    auto const payload = selector_payload(desc_index, signal_source(signal_type, signal_index, signal_output));
     queue_command(AEM_COMMAND_SET_SIGNAL_SELECTOR, make_const_span(payload), std::move(completion));
     return true;
 }

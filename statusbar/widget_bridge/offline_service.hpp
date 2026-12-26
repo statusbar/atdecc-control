@@ -107,6 +107,12 @@ class OfflineControllerService final : public atdecc_tools::ControllerService
         bool is_read_descriptor{false};
     };
 
+    /// Makes the handler and the model over @p storage.
+    void make_model(atdecc::aem::DescriptorStorage const& storage);
+
+    /// Serve a READ_DESCRIPTOR against the model now; queue the outcome for tick().
+    void queue_read_descriptor(std::uint16_t desc_type, std::uint16_t desc_index);
+
     /// Serve @p command against the model now; queue the outcome for tick().
     void queue_command(std::uint16_t command, std::span<std::uint8_t const> payload, atdecc::AemCommandCompletion completion);
 
