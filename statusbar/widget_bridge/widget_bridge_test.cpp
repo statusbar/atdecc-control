@@ -24,7 +24,9 @@
 #include <unistd.h>
 
 #include <array>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -108,6 +110,46 @@ TEST(widget_bridge, a_reading_in_tenths_is_a_meter_with_its_multiplier_and_wheth
     std::array<uint8_t, 4> const body{0x0D, 0x62, 0x0D, 0xCA};
     auto const values = decode_control_values(not_known, make_const_span(body));
     EXPECT_TRUE(values.has_value() && (*values == (std::vector<double>{3426.0, 3530.0})));
+}
+
+// encode_control_values() gives a SET_CONTROL body for a linear control when there is one value for
+// each entry and each is a number inside its entry's range, and for a selector when the one value is a
+// listed option. Anything else gives no body.
+TEST(widget_bridge, encode_takes_values_in_range_and_listed_options_only)
+{
+    std::array<LinearValueEntry<int16_t>, 2> entries{};
+    for (auto& entry : entries) {
+        entry.set_minimum(-10);
+        entry.set_maximum(10);
+        entry.set_step(1);
+    }
+    DescriptorControl linear{};
+    EXPECT_TRUE(init_linear<int16_t>(linear, std::span<LinearValueEntry<int16_t> const>{entries}));
+    auto const encoded = [&](DescriptorControl const& d, std::vector<double> const& values) {
+        auto const body = encode_control_values(d, values);
+        return body.has_value() ? std::optional{std::vector<uint8_t>(body->begin(), body->end())} : std::nullopt;
+    };
+    EXPECT_TRUE(encoded(linear, {-10.0, 10.0}) == (std::vector<uint8_t>{0xFF, 0xF6, 0x00, 0x0A}));
+    EXPECT_TRUE(!encoded(linear, {-11.0, 0.0}).has_value());
+    EXPECT_TRUE(!encoded(linear, {0.0, 11.0}).has_value());
+    EXPECT_TRUE(!encoded(linear, {0.0, std::numeric_limits<double>::quiet_NaN()}).has_value());
+    EXPECT_TRUE(!encoded(linear, {0.0}).has_value());
+    EXPECT_TRUE(!encoded(linear, {0.0, 0.0, 0.0}).has_value());
+
+    DescriptorControl read_only{};
+    EXPECT_TRUE(init_linear<int16_t>(read_only, std::span<LinearValueEntry<int16_t> const>{entries}, /*read_only=*/true));
+    EXPECT_TRUE(!encoded(read_only, {0.0, 0.0}).has_value());
+
+    SelectorView<uint8_t> view{};
+    view.current = 1;
+    view.default_value = 1;
+    view.options = {1, 2, 4};
+    DescriptorControl selector{};
+    EXPECT_TRUE(init_selector<uint8_t>(selector, view));
+    EXPECT_TRUE(encoded(selector, {4.0}) == (std::vector<uint8_t>{0x04}));
+    EXPECT_TRUE(!encoded(selector, {3.0}).has_value());
+    EXPECT_TRUE(!encoded(selector, {1.0, 2.0}).has_value());
+    EXPECT_TRUE(!encoded(selector, {}).has_value());
 }
 
 //
