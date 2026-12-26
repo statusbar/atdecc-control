@@ -178,6 +178,46 @@ void json_escape(std::string& out, std::string_view text)
 
 namespace {
 
+/// The four characters at @p hex, NUL terminated, as strtoul reads them
+/// in base 16; nothing unless it takes all four. strtoul also takes a
+/// leading space, a sign or a 0x prefix among the four.
+[[nodiscard]] std::optional<unsigned long> parse_hex4(char const* hex)
+{
+    char* end = nullptr;
+    auto const code = std::strtoul(hex, &end, 16);
+    if (end != (hex + 4)) {
+        return std::nullopt;
+    }
+    return code;
+}
+
+/// Appends @p code as UTF-8 in at most three octets, which fits a code
+/// point of the basic plane: the subprotocol's keys and values never
+/// need surrogate pairs. A larger value is not refused, and its three
+/// octets are not its encoding.
+void append_utf8(std::string& out, unsigned long code)
+{
+    if (code < 0x80) {
+        out.push_back(char(code));
+    } else if (code < 0x800) {
+        out.push_back(char(0xC0 | (code >> 6)));
+        out.push_back(char(0x80 | (code & 0x3F)));
+    } else {
+        out.push_back(char(0xE0 | (code >> 12)));
+        out.push_back(char(0x80 | ((code >> 6) & 0x3F)));
+        out.push_back(char(0x80 | (code & 0x3F)));
+    }
+}
+
+/// The whole of @p lit as a double; false when the number ends before
+/// the text does.
+[[nodiscard]] bool parse_whole_double(std::string const& lit, double& out)
+{
+    char* end = nullptr;
+    out = std::strtod(lit.c_str(), &end);
+    return end == (lit.c_str() + lit.size());
+}
+
 struct Scanner
 {
     std::string_view text;
@@ -210,6 +250,22 @@ struct Scanner
     {
         skip_ws();
         return at < text.size() ? text[at] : '\0';
+    }
+
+    /// The four hex digits of a u escape, consumed; nothing, with the
+    /// cursor where it was, when four hex digits do not follow.
+    [[nodiscard]] std::optional<unsigned long> hex4()
+    {
+        if ((at + 4) > text.size()) {
+            return std::nullopt;
+        }
+        char hex[5] = {text[at], text[at + 1], text[at + 2], text[at + 3], 0};
+        auto const code = parse_hex4(hex);
+        if (!code.has_value()) {
+            return std::nullopt;
+        }
+        at += 4;
+        return code;
     }
 
     /// A JSON string literal, unescaped. False on malformed input.
@@ -252,29 +308,12 @@ struct Scanner
                 case 'f':
                     out.push_back('\f');
                     break;
-                case 'u': {  // NOLINT(statusbar-block-statements) a long block that waits for a split
-                    if ((at + 4) > text.size()) {
+                case 'u': {
+                    auto const code = hex4();
+                    if (!code.has_value()) {
                         return false;
                     }
-                    char hex[5] = {text[at], text[at + 1], text[at + 2], text[at + 3], 0};
-                    char* end = nullptr;
-                    auto const code = std::strtoul(hex, &end, 16);
-                    if (end != (hex + 4)) {
-                        return false;
-                    }
-                    at += 4;
-                    // BMP-only, encoded as UTF-8; the subprotocol's keys
-                    // and values never need surrogate pairs.
-                    if (code < 0x80) {
-                        out.push_back(char(code));
-                    } else if (code < 0x800) {
-                        out.push_back(char(0xC0 | (code >> 6)));
-                        out.push_back(char(0x80 | (code & 0x3F)));
-                    } else {
-                        out.push_back(char(0xE0 | (code >> 12)));
-                        out.push_back(char(0x80 | ((code >> 6) & 0x3F)));
-                        out.push_back(char(0x80 | (code & 0x3F)));
-                    }
+                    append_utf8(out, *code);
                     break;
                 }
                 default:
@@ -284,23 +323,30 @@ struct Scanner
         return false;
     }
 
-    [[nodiscard]] bool number(double& out)
-    {  // NOLINT(statusbar-block-statements) a long block that waits for a split
-        skip_ws();
-        auto const start = at;
+    /// Moves the cursor past the characters a number is written with.
+    void skip_number_chars()
+    {
         while ((at < text.size()) &&
                ((std::isdigit(static_cast<unsigned char>(text[at])) != 0) || (text[at] == '-') || (text[at] == '+') ||
                 (text[at] == '.') || (text[at] == 'e') || (text[at] == 'E'))) {
             ++at;
         }
+    }
+
+    [[nodiscard]] bool number(double& out)
+    {
+        skip_ws();
+        auto const start = at;
+        skip_number_chars();
         if (at == start) {
             return false;
         }
         std::string const lit{text.substr(start, at - start)};
-        char* end = nullptr;
-        out = std::strtod(lit.c_str(), &end);
-        return end == (lit.c_str() + lit.size());
+        return parse_whole_double(lit, out);
     }
+
+    /// An object's key and the colon after it. False on malformed input.
+    [[nodiscard]] bool key(std::string& out) { return string(out) && accept(':'); }
 
     [[nodiscard]] bool literal(std::string_view word)
     {
@@ -384,12 +430,9 @@ std::optional<JsonMessage> json_scan(std::string_view text)
         return std::nullopt;
     }
     if (!s.accept('}')) {
-        while (true) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+        while (true) {
             JsonMessage::Field field;
-            if (!s.string(field.key)) {
-                return std::nullopt;
-            }
-            if (!s.accept(':')) {
+            if (!s.key(field.key)) {
                 return std::nullopt;
             }
             char const c = s.peek();
