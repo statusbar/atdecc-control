@@ -8,6 +8,8 @@
 #include "statusbar/galaxy_proxy/galaxy_aem_model.hpp"
 
 #include <cstdlib>
+#include <optional>
+#include <span>
 #include <string_view>
 
 namespace statusbar::widget_bridge {
@@ -31,6 +33,65 @@ auto model_string_for(std::uint64_t entity_model_id) -> char const*
         return "GX-816-AES3";
     }
     return nullptr;
+}
+
+/// The number a "value:NAME" label starts with, when the text before
+/// the colon at `colon` is a number and nothing else.
+auto label_number(char const* entry, std::size_t colon) -> std::optional<double>
+{
+    char* end = nullptr;
+    double const value = std::strtod(entry, &end);
+    if (end != (entry + colon)) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+/// One "value:NAME" describe label as a widget option; nothing for an
+/// entry without a colon or without a number before it.
+auto parsed_option(char const* entry) -> std::optional<WidgetOption>
+{
+    std::string_view const text{entry};
+    auto const colon = text.find(':');
+    if (colon == std::string_view::npos) {
+        return std::nullopt;
+    }
+    auto const value = label_number(entry, colon);
+    if (!value.has_value()) {
+        return std::nullopt;
+    }
+    return WidgetOption{.value = *value, .label = std::string{text.substr(colon + 1)}};
+}
+
+/// The options the device's verbatim describe labels give, in the
+/// labels' order; an entry that does not parse is left out.
+auto options_from_labels(std::span<char const* const> labels) -> std::vector<WidgetOption>
+{
+    std::vector<WidgetOption> out;
+    out.reserve(labels.size());
+    for (char const* const entry : labels) {
+        auto option = parsed_option(entry);
+        if (option.has_value()) {
+            out.push_back(std::move(*option));
+        }
+    }
+    return out;
+}
+
+/// The GALAXY matrix's sources by name: the 8 processed device inputs
+/// followed by the 24 matrix inputs (PLAN §3/§5.2 — the guide's "8
+/// device inputs + 24 matrix inputs").
+auto matrix_source_labels(std::uint16_t row_count) -> std::vector<std::string>
+{
+    std::vector<std::string> labels;
+    labels.reserve(row_count);
+    for (unsigned i = 1; i <= 8; ++i) {
+        labels.push_back("Input " + std::to_string(i));
+    }
+    for (unsigned i = 1; i <= 24; ++i) {
+        labels.push_back("Matrix In " + std::to_string(i));
+    }
+    return labels;
 }
 
 }  // namespace
@@ -66,7 +127,7 @@ auto GalaxyWidgetLabels::built_for(std::uint64_t entity_model_id) -> Built const
 
 auto GalaxyWidgetLabels::options_for(std::uint64_t entity_model_id, std::uint16_t control_index, bool selector)
     -> std::vector<WidgetOption>
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+{
     auto const* built = built_for(entity_model_id);
     if (built == nullptr) {
         return {};
@@ -81,47 +142,20 @@ auto GalaxyWidgetLabels::options_for(std::uint64_t entity_model_id, std::uint16_
     if (!handle.has_value()) {
         return {};
     }
-    auto const labels = built->ns.enum_labels(*handle);
-    std::vector<WidgetOption> out;
-    out.reserve(labels.size());
-    for (char const* const entry : labels) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
-        // "value:NAME" — the device's verbatim describe labels.
-        std::string_view const text{entry};
-        auto const colon = text.find(':');
-        if (colon == std::string_view::npos) {
-            continue;
-        }
-        char* end = nullptr;
-        double const value = std::strtod(entry, &end);
-        if (end != (entry + colon)) {
-            continue;
-        }
-        out.push_back({.value = value, .label = std::string{text.substr(colon + 1)}});
-    }
-    return out;
+    return options_from_labels(built->ns.enum_labels(*handle));
 }
 
 auto GalaxyWidgetLabels::matrix_row_labels(std::uint64_t entity_model_id, std::uint16_t matrix_index, std::uint16_t row_count)
     -> std::vector<std::string>
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
-    // The GALAXY matrix's 32 sources are the 8 processed device inputs
-    // followed by the 24 matrix inputs (PLAN §3/§5.2 — the guide's "8
-    // device inputs + 24 matrix inputs"). The device's own describe
-    // names carry no per-row identity (" Gain"), so this is schema
-    // knowledge, shared by all four crosspoint-parameter matrices.
+{
+    // The device's own describe names carry no per-row identity
+    // (" Gain"), so the 32 source names are schema knowledge, shared by
+    // all four crosspoint-parameter matrices.
     (void)matrix_index;
     if ((model_string_for(entity_model_id) == nullptr) || (row_count != 32)) {
         return {};
     }
-    std::vector<std::string> labels;
-    labels.reserve(row_count);
-    for (unsigned i = 1; i <= 8; ++i) {
-        labels.push_back("Input " + std::to_string(i));
-    }
-    for (unsigned i = 1; i <= 24; ++i) {
-        labels.push_back("Matrix In " + std::to_string(i));
-    }
-    return labels;
+    return matrix_source_labels(row_count);
 }
 
 }  // namespace statusbar::widget_bridge
