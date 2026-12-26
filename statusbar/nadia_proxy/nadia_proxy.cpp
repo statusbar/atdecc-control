@@ -149,6 +149,51 @@ double wire_to_schema(NadiaValueKind kind, double wire)
     return kind == NadiaValueKind::boolean ? (wire != 0.0 ? 1.0 : 0.0) : wire;
 }
 
+/// What a UTF-8 control serves: the text mirrored for @p bound, cut to
+/// what a CONTROL's value details can carry, and its terminating zero.
+/// Only the zero when nothing is bound or nothing has been mirrored yet.
+std::vector<std::uint8_t> utf8_control_value(controlplane_devices::NadiaMirror const& mirror, std::optional<ControlPointId> bound)
+{
+    std::vector<std::uint8_t> out;
+    if (bound && mirror.populated().test(*bound)) {
+        auto const& text = mirror.value_of(*bound);
+        auto n = std::min<std::size_t>(text.size(), DescriptorControl::MAX_VALUE_DETAILS - 1);
+        out.assign(text.begin(), text.begin() + long(n));
+    }
+    out.push_back(0);
+    return out;
+}
+
+/// Where the CURRENT field of value @p v sits in a CONTROL descriptor
+/// whose values are of @p value_type and @p element_size octets each.
+std::size_t current_field_offset(std::uint16_t value_type, std::size_t element_size, std::uint16_t v)
+{
+    bool const array = is_array_value_type(value_type);
+    return DescriptorControl::LENGTH +
+        (array ? 4 * element_size + 4 + std::size_t(v) * element_size
+               : std::size_t(v) * linear_entry_size(element_size) + linear_entry_current_offset(element_size));
+}
+
+/// Copies into @p slot the field at offset @p at of the generated CONTROL
+/// descriptor @p control_index, when that descriptor reaches that far;
+/// @p slot is left alone otherwise.
+void copy_authored_field(NadiaAemModel const& aem, std::uint16_t control_index, std::size_t at, std::span<std::uint8_t> slot)
+{
+    for (auto const& d : aem.descriptors) {
+        if ((d.descriptor_type == DESCRIPTOR_CONTROL) && (d.descriptor_index == control_index) &&
+            ((at + slot.size()) <= d.bytes.size())) {
+            std::memcpy(slot.data(), d.bytes.data() + at, slot.size());
+            break;
+        }
+    }
+}
+
+/// True when the model gives @p h a range and @p schema lies outside it.
+bool outside_authored_range(controlplane::Model const& m, ControlPointId h, double schema)
+{
+    return (m.min(h) < m.max(h)) && ((schema < m.min(h)) || (schema > m.max(h)));
+}
+
 }  // namespace
 
 struct NadiaProxy::Boot
@@ -257,47 +302,27 @@ bool NadiaProxy::connect_southbound()
 }
 
 std::vector<std::uint8_t> NadiaProxy::encode_control(std::uint16_t control_index) const
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
-    std::vector<std::uint8_t> out;
+{
     if (control_index >= control_info_.size()) {
-        return out;
+        return {};
     }
     auto const& info = control_info_[control_index];
-    auto const& ns = mirror_.ns();
-
     if (info.utf8) {
-        auto bound = aem_.binding.resolve(AemRef{0, DESCRIPTOR_CONTROL, control_index, 0});
-        if (bound && mirror_.populated().test(*bound)) {
-            auto const& text = mirror_.value_of(*bound);
-            auto n = std::min<std::size_t>(text.size(), DescriptorControl::MAX_VALUE_DETAILS - 1);
-            out.assign(text.begin(), text.begin() + long(n));
-        }
-        out.push_back(0);
-        return out;
+        return utf8_control_value(mirror_, aem_.binding.resolve(AemRef{0, DESCRIPTOR_CONTROL, control_index, 0}));
     }
-
     // Numeric: the mirrored scalar, else the authored default (the
     // descriptor's CURRENT field, which the generator set to the default).
-    out.resize(std::size_t(info.count) * info.element_size);
-    for (std::uint16_t v = 0; v < info.count; ++v) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+    std::vector<std::uint8_t> out(std::size_t(info.count) * info.element_size);
+    for (std::uint16_t v = 0; v < info.count; ++v) {
         auto slot = std::span(out).subspan(std::size_t(v) * info.element_size, info.element_size);
         auto bound = aem_.binding.resolve(AemRef{0, DESCRIPTOR_CONTROL, control_index, v});
         std::optional<double> scalar = bound ? mirror_.scalar_of(*bound) : std::nullopt;
         if (scalar) {
-            encode_element(info.value_type, schema_to_wire(ns.kinds[*bound], *scalar), slot);
+            encode_element(info.value_type, schema_to_wire(mirror_.ns().kinds[*bound], *scalar), slot);
             continue;
         }
-        bool const array = is_array_value_type(info.value_type);
-        std::size_t const at = DescriptorControl::LENGTH +
-            (array ? 4 * info.element_size + 4 + std::size_t(v) * info.element_size
-                   : std::size_t(v) * linear_entry_size(info.element_size) + linear_entry_current_offset(info.element_size));
-        for (auto const& d : aem_.descriptors) {
-            if ((d.descriptor_type == DESCRIPTOR_CONTROL) && (d.descriptor_index == control_index) &&
-                ((at + info.element_size) <= d.bytes.size())) {
-                std::memcpy(slot.data(), d.bytes.data() + at, info.element_size);
-                break;
-            }
-        }
+        auto const at = current_field_offset(info.value_type, info.element_size, v);
+        copy_authored_field(aem_, control_index, at, slot);
     }
     return out;
 }
@@ -377,15 +402,14 @@ std::uint8_t NadiaProxy::on_northbound_control(std::uint16_t control_index, std:
     if (values.size() < (std::size_t(info.count) * info.element_size)) {
         return AEM_STATUS_BAD_ARGUMENTS;
     }
-    for (std::uint16_t v = 0; v < info.count; ++v) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+    for (std::uint16_t v = 0; v < info.count; ++v) {
         auto bound = aem_.binding.resolve(AemRef{0, DESCRIPTOR_CONTROL, control_index, v});
         if (!bound) {
             continue;
         }
         auto wire = decode_element(info.value_type, values.subspan(std::size_t(v) * info.element_size, info.element_size));
         auto const schema = wire_to_schema(ns.kinds[*bound], wire);
-        auto const& m = *ns.model;
-        if ((m.min(*bound) < m.max(*bound)) && ((schema < m.min(*bound)) || (schema > m.max(*bound)))) {
+        if (outside_authored_range(*ns.model, *bound, schema)) {
             return AEM_STATUS_BAD_ARGUMENTS;
         }
         if (!send_southbound_set(*bound, schema)) {
