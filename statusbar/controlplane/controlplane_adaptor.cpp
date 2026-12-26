@@ -23,6 +23,21 @@ std::optional<SegmentKey> lookup_key(SymbolTable const& symbols, std::string_vie
     return symbol_key(id);
 }
 
+/// Encodes every segment of @p path for insertion, interning each symbol
+/// that @p symbols has not seen yet.
+std::vector<SegmentKey> intern_path(SymbolTable& symbols, std::string_view path)
+{
+    std::vector<SegmentKey> segments;
+    split_path(path, [&](std::string_view seg) {
+        if (auto num = parse_numeric_segment(seg)) {
+            segments.push_back(numeric_key(*num));
+        } else {
+            segments.push_back(symbol_key(symbols.intern(seg)));
+        }
+    });
+    return segments;
+}
+
 }  // namespace
 
 std::optional<ControlPointId> PathAdaptor::resolve(std::string_view path) const
@@ -66,18 +81,11 @@ Selector PathAdaptor::resolve_pattern(std::string_view pattern) const
 }
 
 bool PathAdaptorBuilder::map(std::string_view path, ControlPointId h)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+{
     if ((h >= adaptor_.paths_.size()) || (!adaptor_.paths_[h].empty())) {
         return false;
     }
-    std::vector<SegmentKey> segments;
-    split_path(path, [&](std::string_view seg) {
-        if (auto num = parse_numeric_segment(seg)) {
-            segments.push_back(numeric_key(*num));
-        } else {
-            segments.push_back(symbol_key(adaptor_.symbols_.intern(seg)));
-        }
-    });
+    auto const segments = intern_path(adaptor_.symbols_, path);
     if (segments.empty()) {
         return false;
     }

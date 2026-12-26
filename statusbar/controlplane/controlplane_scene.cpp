@@ -75,6 +75,62 @@ std::string scene_to_text(Scene const& scene, PathAdaptor const& adaptor, std::s
     return out;
 }
 
+namespace {
+
+/// The line of @p text that starts at @p at, without its newline; moves
+/// @p at past that newline.
+std::string_view next_line(std::string_view text, std::size_t& at)
+{
+    auto end = text.find('\n', at);
+    if (end == std::string_view::npos) {
+        end = text.size();
+    }
+    auto line = text.substr(at, end - at);
+    at = end + 1;
+    return line;
+}
+
+/// Takes the scene's name or model id from a '#' header line; any other
+/// comment is skipped.
+void read_scene_header(std::string_view line, SceneResolution& out)
+{
+    if (line.rfind("# name ", 0) == 0) {
+        out.scene.name.assign(line.substr(7));
+    } else if ((line.rfind("# model ", 0) == 0) && (line.substr(8) != "-")) {
+        out.model_id.assign(line.substr(8));
+    }
+}
+
+/// Stores the value @p text of control point @p h in the scene and counts
+/// the match.
+void store_scene_value(SceneResolution& out, ControlPointId h, std::string_view text)
+{
+    auto value_text = std::string(text);
+    out.scene.mask.set(h);
+    out.scene.values[h] = value_bits(std::strtod(value_text.c_str(), nullptr));
+    ++out.matched;
+}
+
+/// Reads one "path<TAB>value" line; a line without a tab, or with a path
+/// the adaptor does not know, is recorded as missing.
+void read_scene_value(std::string_view line, PathAdaptor const& adaptor, SceneResolution& out)
+{
+    auto tab = line.find('\t');
+    if (tab == std::string_view::npos) {
+        out.missing.emplace_back(line);
+        return;
+    }
+    auto path = line.substr(0, tab);
+    auto h = adaptor.resolve(path);
+    if (!h) {
+        out.missing.emplace_back(path);
+        return;
+    }
+    store_scene_value(out, *h, line.substr(tab + 1));
+}
+
+}  // namespace
+
 SceneResolution scene_from_text(std::string_view text, PathAdaptor const& adaptor)
 {
     SceneResolution out;
@@ -82,39 +138,16 @@ SceneResolution scene_from_text(std::string_view text, PathAdaptor const& adapto
     out.scene.values.assign(adaptor.handle_space(), 0);
 
     std::size_t at = 0;
-    while (at < text.size()) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
-        auto end = text.find('\n', at);
-        if (end == std::string_view::npos) {
-            end = text.size();
-        }
-        auto line = text.substr(at, end - at);
-        at = end + 1;
+    while (at < text.size()) {
+        auto line = next_line(text, at);
         if (line.empty()) {
             continue;
         }
         if (line.front() == '#') {
-            if (line.rfind("# name ", 0) == 0) {
-                out.scene.name.assign(line.substr(7));
-            } else if ((line.rfind("# model ", 0) == 0) && (line.substr(8) != "-")) {
-                out.model_id.assign(line.substr(8));
-            }
+            read_scene_header(line, out);
             continue;
         }
-        auto tab = line.find('\t');
-        if (tab == std::string_view::npos) {
-            out.missing.emplace_back(line);
-            continue;
-        }
-        auto path = line.substr(0, tab);
-        auto h = adaptor.resolve(path);
-        if (!h) {
-            out.missing.emplace_back(path);
-            continue;
-        }
-        auto value_text = std::string(line.substr(tab + 1));
-        out.scene.mask.set(*h);
-        out.scene.values[*h] = value_bits(std::strtod(value_text.c_str(), nullptr));
-        ++out.matched;
+        read_scene_value(line, adaptor, out);
     }
     return out;
 }
