@@ -82,11 +82,11 @@ bool entity_id_in_use(std::string const& interface_name, std::uint64_t id_bits)
         ieee::Eui48 dst{};
         while (true) {
             auto result = context.recv(&src, &dst, buf);
-            if (!result || *result <= 0) {
+            if ((!result) || (*result <= 0)) {
                 break;
             }
             auto payload = std::span<std::uint8_t const>{buf.data(), std::size_t(*result)};
-            if (!payload.empty() && payload[0] == avtp::AvtpSubtype::adp && payload.size() >= AdpDu::LENGTH) {
+            if ((!payload.empty()) && (payload[0] == avtp::AvtpSubtype::adp) && (payload.size() >= AdpDu::LENGTH)) {
                 AdpDu adp{};
                 span_load(adp, payload);
                 controller.receive_adp(adp, src, std::int64_t(now_ns()));
@@ -119,7 +119,7 @@ int main(int argc, char** argv)
     config.galaxy_host = argv[1];
     config.galaxy_entity_id = std::strtoull(argv[2], nullptr, 16);
     std::string interface_name = argv[3];
-    for (int i = 4; i + 1 < argc; i += 2) {
+    for (int i = 4; (i + 1) < argc; i += 2) {
         std::string arg = argv[i];
         if (arg == "--port") {
             config.galaxy_port = std::uint16_t(atoi(argv[i + 1]));
@@ -179,7 +179,7 @@ int main(int argc, char** argv)
     // back, when the full state is re-requested and re-subscribed. No
     // manual restart is needed after a network outage or a device reboot.
     unsigned failed_attempts = 0;
-    while (!stop.stop_requested()) {
+    while (!stop.stop_requested()) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         (void)reactor.poll_once(10);
         // Southbound drain is non-blocking: the reactor is the only
         // sleeper, so AECP responses go out with no added latency (a full
@@ -196,11 +196,11 @@ int main(int argc, char** argv)
             continue;
         }
         ++failed_attempts;
-        if (failed_attempts == 1 || failed_attempts % 120 == 0) {
+        if ((failed_attempts == 1) || ((failed_attempts % 120) == 0)) {
             fprintf(
                 stderr, "reconnect failed (attempt %u): %s; retrying every 5 s\n", failed_attempts, proxy.client().error().c_str());
         }
-        for (int i = 0; i < 500 && !stop.stop_requested(); ++i) {
+        for (int i = 0; (i < 500) && (!stop.stop_requested()); ++i) {
             (void)reactor.poll_once(10);
         }
     }

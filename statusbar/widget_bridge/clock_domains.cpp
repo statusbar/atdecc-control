@@ -23,8 +23,9 @@ namespace {
 template <typename D>
 auto descriptor_of(std::vector<RawDescriptor> const& raws, std::uint16_t type, std::uint16_t index) -> std::optional<D>
 {
-    auto const it = std::ranges::find_if(raws, [&](RawDescriptor const& raw) { return raw.type == type && raw.index == index; });
-    if (it == raws.end() || it->data.size() < D::LENGTH) {
+    auto const it =
+        std::ranges::find_if(raws, [&](RawDescriptor const& raw) { return (raw.type == type) && (raw.index == index); });
+    if ((it == raws.end()) || (it->data.size() < D::LENGTH)) {
         return std::nullopt;
     }
     D d{};
@@ -37,7 +38,7 @@ auto localized_name(std::vector<RawDescriptor> const& raws, std::uint16_t refere
 {
     auto const ref = parse_localized_description(reference);
     auto const locale = descriptor_of<DescriptorLocale>(raws, DESCRIPTOR_LOCALE, 0);
-    if (!ref.has_value() || !locale.has_value()) {
+    if ((!ref.has_value()) || (!locale.has_value())) {
         return {};
     }
     auto const index = std::uint16_t(locale->base_strings.get() + ref->strings_descriptor_index);

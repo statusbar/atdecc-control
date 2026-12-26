@@ -25,7 +25,7 @@ constexpr bool ref_less(std::pair<AemRef, ControlPointId> const& a, AemRef const
 std::optional<ControlPointId> AemBinding::resolve(AemRef const& ref) const
 {
     auto it = std::lower_bound(forward_.begin(), forward_.end(), ref, ref_less);
-    if (it == forward_.end() || !(it->first == ref)) {
+    if ((it == forward_.end()) || (!(it->first == ref))) {
         return std::nullopt;
     }
     return it->second;
@@ -35,8 +35,8 @@ controlplane::Selector AemBinding::values_of(std::uint16_t descriptor_type, std:
 {
     controlplane::Selector out(reverse_.size());
     AemRef first{0, descriptor_type, descriptor_index, 0};
-    for (auto it = std::lower_bound(forward_.begin(), forward_.end(), first, ref_less);
-         it != forward_.end() && it->first.descriptor_type == descriptor_type && it->first.descriptor_index == descriptor_index;
+    for (auto it = std::lower_bound(forward_.begin(), forward_.end(), first, ref_less); (it != forward_.end()) &&
+         (it->first.descriptor_type == descriptor_type) && (it->first.descriptor_index == descriptor_index);
          ++it) {
         out.set(it->second);
     }
@@ -45,11 +45,11 @@ controlplane::Selector AemBinding::values_of(std::uint16_t descriptor_type, std:
 
 bool AemBindingBuilder::bind(AemRef const& ref, ControlPointId h)
 {
-    if (h >= binding_.reverse_.size() || binding_.reverse_[h].descriptor_type != AemRef::NO_DESCRIPTOR) {
+    if ((h >= binding_.reverse_.size()) || (binding_.reverse_[h].descriptor_type != AemRef::NO_DESCRIPTOR)) {
         return false;
     }
     auto it = std::lower_bound(binding_.forward_.begin(), binding_.forward_.end(), ref, ref_less);
-    if (it != binding_.forward_.end() && it->first == ref) {
+    if ((it != binding_.forward_.end()) && (it->first == ref)) {
         return false;
     }
     binding_.forward_.insert(it, {ref, h});

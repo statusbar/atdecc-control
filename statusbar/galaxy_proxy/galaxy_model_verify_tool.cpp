@@ -85,7 +85,7 @@ Eui64 eui64_from(std::uint64_t v)
 
 std::uint16_t be16_at(std::span<std::uint8_t const> b, std::size_t off)
 {
-    if (off + 1 >= b.size()) {
+    if ((off + 1) >= b.size()) {
         return 0;
     }
     ieee::doublet_t v{};
@@ -125,7 +125,7 @@ class Crawler : public net::Pollable
         Eui48 dst{};
         while (true) {
             auto result = context_.recv(&src, &dst, payload_buf_);
-            if (!result || *result <= 0) {
+            if ((!result) || (*result <= 0)) {
                 break;
             }
             auto payload = std::span<std::uint8_t const>{payload_buf_.data(), std::size_t(*result)};
@@ -150,11 +150,11 @@ class Crawler : public net::Pollable
         if (start_ns_ == 0) {
             start_ns_ = now_ns;
         }
-        if (!entity_requested_ && controller_.find_entity(target_) != nullptr) {
+        if ((!entity_requested_) && (controller_.find_entity(target_) != nullptr)) {
             entity_requested_ = true;
             enqueue(DESCRIPTOR_ENTITY, 0);
         }
-        while (outstanding_ < MAX_INFLIGHT && !queue_.empty()) {
+        while ((outstanding_ < MAX_INFLIGHT) && (!queue_.empty())) {
             auto [type, index] = queue_.front();
             if (!controller_.read_descriptor(target_, type, index, sm::TimePoint{std::chrono::nanoseconds{now_ns}})) {
                 break;  // controller busy; retry next tick
@@ -162,10 +162,10 @@ class Crawler : public net::Pollable
             queue_.pop_front();
             ++outstanding_;
         }
-        if (!done_ && seen_entity_ && seen_config_ && queue_.empty() && outstanding_ == 0) {
+        if ((!done_) && seen_entity_ && seen_config_ && queue_.empty() && (outstanding_ == 0)) {
             finish(0);
         }
-        if (!done_ && (now_ns - start_ns_) > TIMEOUT_NS) {
+        if ((!done_) && ((now_ns - start_ns_) > TIMEOUT_NS)) {
             fprintf(
                 stderr,
                 "FAIL: crawl deadline (%zu descriptors, %zu queued, %d outstanding)\n",
@@ -217,14 +217,14 @@ class Crawler : public net::Pollable
     }
 
     void on_response(std::uint16_t cmd, std::uint8_t status, std::span<std::uint8_t const> data)
-    {
+    {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         if (cmd != AEM_COMMAND_READ_DESCRIPTOR) {
             return;
         }
         if (outstanding_ > 0) {
             --outstanding_;
         }
-        if (status != AEM_STATUS_SUCCESS || data.size() < AemReadDescriptorResponsePayload::LENGTH + 4) {
+        if ((status != AEM_STATUS_SUCCESS) || (data.size() < (AemReadDescriptorResponsePayload::LENGTH + 4))) {
             fprintf(stderr, "FAIL: READ_DESCRIPTOR status %u\n", status);
             finish(1);
             return;
@@ -251,14 +251,14 @@ class Crawler : public net::Pollable
                 std::size_t const base = std::size_t(off) + std::size_t(i) * 4;
                 auto const type = be16_at(body, base);
                 auto const count = be16_at(body, base + 2);
-                if (type == DESCRIPTOR_ENTITY || type == DESCRIPTOR_CONFIGURATION) {
+                if ((type == DESCRIPTOR_ENTITY) || (type == DESCRIPTOR_CONFIGURATION)) {
                     continue;
                 }
                 for (std::uint16_t k = 0; k < count; ++k) {
                     enqueue(type, k);
                 }
             }
-        } else if (dtype == DESCRIPTOR_LOCALE && body.size() >= DescriptorLocale::LENGTH) {
+        } else if ((dtype == DESCRIPTOR_LOCALE) && (body.size() >= DescriptorLocale::LENGTH)) {
             // Chase the locale's STRINGS: real devices (the GALAXY, JOYNED
             // interfaces) count their LOCALE but not the STRINGS behind it,
             // which the standard reaches only through base_strings — without
@@ -302,8 +302,8 @@ int fail(char const* what)
 /// generated set get the same canonicalization.
 void canonicalize_control_currents(std::vector<nanoavb::AemRawDescriptor>& descs)
 {
-    for (auto& d : descs) {
-        if (d.descriptor_type != DESCRIPTOR_CONTROL || d.bytes.size() < DescriptorControl::LENGTH) {
+    for (auto& d : descs) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+        if ((d.descriptor_type != DESCRIPTOR_CONTROL) || (d.bytes.size() < DescriptorControl::LENGTH)) {
             continue;
         }
         DescriptorControl c{};
@@ -319,7 +319,7 @@ void canonicalize_control_currents(std::vector<nanoavb::AemRawDescriptor>& descs
             std::size_t const at = off +
                 (array ? 4 * elem + 4 + std::size_t(v) * elem
                        : std::size_t(v) * linear_entry_size(elem) + linear_entry_current_offset(elem));
-            if (at + elem > d.bytes.size()) {
+            if ((at + elem) > d.bytes.size()) {
                 break;
             }
             std::fill_n(d.bytes.begin() + long(at), elem, std::uint8_t(0));
@@ -332,7 +332,7 @@ int verify(
     std::string const& store_dir,
     std::vector<nanoavb::AemRawDescriptor> const& generated,
     bool foreign)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     // 1. Wire identity == generated identity (proxy targets only), with
     // CONTROL current values canonicalized on both sides — the store
     // round trip below stays byte-exact on the raw wire bytes.
@@ -348,7 +348,7 @@ int verify(
     if (!foreign) {
         printf("generated fingerprint %s\n", generated_fp.c_str());
     }
-    bool identity_ok = foreign || (wire.size() == generated.size() && wire_fp == generated_fp);
+    bool identity_ok = foreign || ((wire.size() == generated.size()) && (wire_fp == generated_fp));
     if (!identity_ok) {
         // Persist the crawl anyway (below) so the mismatch can be diffed
         // offline, and name the differing descriptors here.
@@ -356,10 +356,10 @@ int verify(
         int shown = 0;
         for (auto const& w : wire_canonical) {
             for (auto const& g : generated_canonical) {
-                if (g.descriptor_type == w.descriptor_type && g.descriptor_index == w.descriptor_index &&
-                    g.configuration == w.configuration && g.bytes != w.bytes && shown < 10) {
+                if ((g.descriptor_type == w.descriptor_type) && (g.descriptor_index == w.descriptor_index) &&
+                    (g.configuration == w.configuration) && (g.bytes != w.bytes) && (shown < 10)) {
                     std::size_t at = 0;
-                    while (at < std::min(g.bytes.size(), w.bytes.size()) && g.bytes[at] == w.bytes[at]) {
+                    while ((at < std::min(g.bytes.size(), w.bytes.size())) && (g.bytes[at] == w.bytes[at])) {
                         ++at;
                     }
                     fprintf(
@@ -379,7 +379,7 @@ int verify(
     // 2. Store round trip: every wire descriptor comes back byte-identical.
     nanoavb::AemModelStore store(store_dir);
     auto stored_fp = store.store(wire);
-    if (!stored_fp || *stored_fp != store_key) {
+    if ((!stored_fp) || (*stored_fp != store_key)) {
         return fail("store() failed or keyed under a different fingerprint");
     }
     if (!store.contains(store_key)) {
@@ -395,14 +395,14 @@ int verify(
     }
     for (auto const& d : wire) {
         auto got = storage->get_descriptor(d.configuration, d.descriptor_type, d.descriptor_index);
-        if (!got || got->size() != d.bytes.size() || !std::equal(got->begin(), got->end(), d.bytes.begin())) {
+        if ((!got) || (got->size() != d.bytes.size()) || (!std::equal(got->begin(), got->end(), d.bytes.begin()))) {
             return fail("a stored descriptor is not byte-identical to the wire bytes");
         }
     }
 
     // 3. Derived artifacts.
     auto symbols = store.load_symbols(store_key);
-    if (!symbols || symbols->empty()) {
+    if ((!symbols) || symbols->empty()) {
         return fail("stored symbol table missing or empty");
     }
     auto listing = store.list();
@@ -425,11 +425,11 @@ int verify(
 }  // namespace
 
 int main(int argc, char** argv)
-{
-    bool const foreign = argc == 5 && std::string_view(argv[4]) == "--foreign";
-    bool const nadia_shape_mode = argc == 6 && std::string_view(argv[4]) == "--nadia";
-    bool const nadia_discover_mode = argc == 6 && std::string_view(argv[4]) == "--nadia-discover";
-    if (argc != 4 && !foreign && !nadia_shape_mode && !nadia_discover_mode) {
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+    bool const foreign = (argc == 5) && (std::string_view(argv[4]) == "--foreign");
+    bool const nadia_shape_mode = (argc == 6) && (std::string_view(argv[4]) == "--nadia");
+    bool const nadia_discover_mode = (argc == 6) && (std::string_view(argv[4]) == "--nadia-discover");
+    if ((argc != 4) && (!foreign) && (!nadia_shape_mode) && (!nadia_discover_mode)) {
         fprintf(
             stderr,
             "usage: statusbar-galaxy-model-verify <interface> <entity-id-hex> <store-dir>\n"

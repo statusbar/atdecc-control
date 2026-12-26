@@ -49,7 +49,7 @@ class FakeNadia
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
         addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        if (::bind(listen_fd_, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0 || ::listen(listen_fd_, 1) != 0) {
+        if ((::bind(listen_fd_, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) || (::listen(listen_fd_, 1) != 0)) {
             return false;
         }
         socklen_t len = sizeof addr;
@@ -131,7 +131,7 @@ class FakeNadia
         int hi = 0;
         std::size_t range_at = words.size();
         for (std::size_t i = 0; i < words.size(); ++i) {
-            if (std::sscanf(words[i].c_str(), "%d-%d", &lo, &hi) == 2 && words[i].find('-') != std::string::npos) {
+            if ((std::sscanf(words[i].c_str(), "%d-%d", &lo, &hi) == 2) && (words[i].find('-') != std::string::npos)) {
                 range_at = i;
                 break;
             }
@@ -145,7 +145,7 @@ class FakeNadia
         }
         std::string leaf;
         for (std::size_t i = range_at + 1; i < words.size(); ++i) {
-            leaf += (i > range_at + 1 ? " " : "") + words[i];
+            leaf += (i > (range_at + 1) ? " " : "") + words[i];
         }
         auto it = design_.find(family + " " + leaf);
         int const populated = it == design_.end() ? 0 : it->second;

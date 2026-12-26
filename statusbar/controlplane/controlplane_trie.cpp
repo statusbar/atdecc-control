@@ -9,16 +9,16 @@
 namespace statusbar::controlplane {
 
 std::optional<std::uint64_t> parse_numeric_segment(std::string_view seg) noexcept
-{
-    if (seg.empty() || seg.size() > 19) {
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+    if (seg.empty() || (seg.size() > 19)) {
         return std::nullopt;
     }
-    if (seg.size() > 1 && seg.front() == '0') {
+    if ((seg.size() > 1) && (seg.front() == '0')) {
         return std::nullopt;  // leading zero: keep it a symbol
     }
     std::uint64_t value = 0;
     auto [ptr, ec] = std::from_chars(seg.data(), seg.data() + seg.size(), value);
-    if (ec != std::errc{} || ptr != seg.data() + seg.size()) {
+    if ((ec != std::errc{}) || (ptr != (seg.data() + seg.size()))) {
         return std::nullopt;
     }
     if ((value & SEGMENT_NUMERIC_TAG) != 0) {

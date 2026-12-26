@@ -543,36 +543,36 @@ class FakeService final : public ControllerService
     {
         auto reads = std::exchange(pending_reads_, {});
         for (auto const& [target, type, index] : reads) {
-            if (type == DESCRIPTOR_CONTROL && hold_controls_from.has_value() && index >= *hold_controls_from) {
+            if ((type == DESCRIPTOR_CONTROL) && hold_controls_from.has_value() && (index >= *hold_controls_from)) {
                 pending_reads_.push_back({target, type, index});
                 continue;
             }
             std::vector<uint8_t> descriptor;
             bool ok = true;
-            if (type == DESCRIPTOR_ENTITY && index == 0) {
+            if ((type == DESCRIPTOR_ENTITY) && (index == 0)) {
                 descriptor = entity_descriptor_bytes();
-            } else if (type == DESCRIPTOR_CONFIGURATION && index == 0) {
+            } else if ((type == DESCRIPTOR_CONFIGURATION) && (index == 0)) {
                 descriptor = configuration_descriptor_bytes(counted_controls.value_or(control_count), control_block_count);
-            } else if (type == DESCRIPTOR_CONTROL && index < control_count) {
+            } else if ((type == DESCRIPTOR_CONTROL) && (index < control_count)) {
                 // Indices past the 8 authored shapes fall into
                 // control_descriptor's Enable template — enough to bulk a
                 // jumbo entity out without inventing 600 distinct controls.
                 descriptor = control_descriptor_bytes(index, unknown_controls.contains(index));
-            } else if (type == DESCRIPTOR_LOCALE && index == 0) {
+            } else if ((type == DESCRIPTOR_LOCALE) && (index == 0)) {
                 descriptor = locale_descriptor_bytes();
-            } else if (type == DESCRIPTOR_STRINGS && index == 0) {
+            } else if ((type == DESCRIPTOR_STRINGS) && (index == 0)) {
                 descriptor = strings_descriptor_bytes();
-            } else if (type == DESCRIPTOR_SIGNAL_SELECTOR && index == 0) {
+            } else if ((type == DESCRIPTOR_SIGNAL_SELECTOR) && (index == 0)) {
                 descriptor = selector_descriptor_bytes();
-            } else if (type == DESCRIPTOR_MATRIX && index == 0) {
+            } else if ((type == DESCRIPTOR_MATRIX) && (index == 0)) {
                 descriptor = matrix_descriptor_bytes();
-            } else if (type == DESCRIPTOR_CONTROL_BLOCK && index < control_block_count) {
+            } else if ((type == DESCRIPTOR_CONTROL_BLOCK) && (index < control_block_count)) {
                 descriptor = control_block_descriptor_bytes(index, first_block_base);
-            } else if (type == DESCRIPTOR_AVB_INTERFACE && index == 0) {
+            } else if ((type == DESCRIPTOR_AVB_INTERFACE) && (index == 0)) {
                 descriptor = avb_interface_descriptor_bytes();
-            } else if (type == DESCRIPTOR_CLOCK_SOURCE && index < 3) {
+            } else if ((type == DESCRIPTOR_CLOCK_SOURCE) && (index < 3)) {
                 descriptor = clock_source_descriptor_bytes(index);
-            } else if (type == DESCRIPTOR_CLOCK_DOMAIN && index == 0) {
+            } else if ((type == DESCRIPTOR_CLOCK_DOMAIN) && (index == 0)) {
                 descriptor = clock_domain_descriptor_bytes();
             } else {
                 ok = false;
@@ -602,7 +602,7 @@ class FakeService final : public ControllerService
     auto complete(uint16_t code, uint8_t status, std::span<uint8_t const> response) -> bool
     {
         for (auto& s : sent_) {
-            if (s.command == code && !s.completed && s.completion) {
+            if ((s.command == code) && (!s.completed) && s.completion) {
                 s.completed = true;
                 s.completion(atdecc::AemCommandResult{
                     .delivery = atdecc::AemCommandDelivery::Responded,
@@ -642,7 +642,7 @@ class FakeLabels final : public WidgetLabelProvider
     auto options_for(std::uint64_t entity_model_id, std::uint16_t control_index, bool selector)
         -> std::vector<WidgetOption> override
     {
-        if (entity_model_id != 0x70B3D5EDC2AA0001ULL || control_index != 4 || selector) {
+        if ((entity_model_id != 0x70B3D5EDC2AA0001ULL) || (control_index != 4) || selector) {
             return {};
         }
         std::vector<WidgetOption> out;
@@ -656,7 +656,7 @@ class FakeLabels final : public WidgetLabelProvider
     auto matrix_row_labels(std::uint64_t entity_model_id, std::uint16_t matrix_index, std::uint16_t row_count)
         -> std::vector<std::string> override
     {
-        if (entity_model_id != 0x70B3D5EDC2AA0001ULL || matrix_index != 0 || row_count != 3) {
+        if ((entity_model_id != 0x70B3D5EDC2AA0001ULL) || (matrix_index != 0) || (row_count != 3)) {
             return {};
         }
         return {"Mic A", "Mic B", "Playback"};
@@ -672,7 +672,7 @@ struct WsClient
     explicit WsClient(net::SocketAddress const& to)
     {
         fd = ::socket(to.family(), SOCK_STREAM, 0);
-        if (fd >= 0 && ::connect(fd, to.sockaddr(), to.length()) < 0) {
+        if ((fd >= 0) && (::connect(fd, to.sockaddr(), to.length()) < 0)) {
             ::close(fd);
             fd = -1;
         }
@@ -729,19 +729,19 @@ struct WsClient
     {
         std::vector<std::string> out;
         size_t at = 0;
-        while (stream.size() - at >= 2) {
+        while ((stream.size() - at) >= 2) {
             uint8_t const b0 = stream[at];
             uint8_t const b1 = stream[at + 1];
             size_t header = 2;
             uint64_t len = b1 & 0x7FU;
             if (len == 126) {
-                if (stream.size() - at < 4) {
+                if ((stream.size() - at) < 4) {
                     break;
                 }
                 len = (uint64_t(stream[at + 2]) << 8) | stream[at + 3];
                 header = 4;
             } else if (len == 127) {
-                if (stream.size() - at < 10) {
+                if ((stream.size() - at) < 10) {
                     break;
                 }
                 len = 0;
@@ -750,7 +750,7 @@ struct WsClient
                 }
                 header = 10;
             }
-            if (stream.size() - at < header + len) {
+            if ((stream.size() - at) < (header + len)) {
                 break;
             }
             if ((b0 & 0x0FU) == 0x1) {
@@ -828,13 +828,13 @@ auto upgrade(AnyHarness& h, WsClient& client) -> bool
                     "\r\n");
     // Collect the 101 head, then leave any frame bytes in the stream.
     std::string head;
-    for (int i = 0; i < 40 && head.find("\r\n\r\n") == std::string::npos; ++i) {
+    for (int i = 0; (i < 40) && (head.find("\r\n\r\n") == std::string::npos); ++i) {
         h.turn();
         client.drain(20);
         head.assign(client.stream.begin(), client.stream.end());
     }
     auto const end = head.find("\r\n\r\n");
-    if (end == std::string::npos || head.find("101") == std::string::npos) {
+    if ((end == std::string::npos) || (head.find("101") == std::string::npos)) {
         return false;
     }
     client.http_head = head.substr(0, end + 4);
@@ -860,7 +860,8 @@ auto find_op(std::vector<std::string> const& texts, std::string_view op, std::st
 {
     for (auto const& t : texts) {
         auto const msg = json_scan(t);
-        if (msg.has_value() && msg->string_of("op") == op && (must_contain.empty() || t.find(must_contain) != std::string::npos)) {
+        if (msg.has_value() && (msg->string_of("op") == op) &&
+            (must_contain.empty() || (t.find(must_contain) != std::string::npos))) {
             return t;
         }
     }
@@ -914,9 +915,9 @@ TEST(widget_bridge, end_to_end_specs_set_unsolicited_departure)
         EXPECT_TRUE(gain->number_of("step") == 0.5);
         EXPECT_TRUE(gain->number_of("control") == 0.0);
         EXPECT_EQ(gain->array_key, std::string{"values"});
-        EXPECT_TRUE(gain->array_values.size() == 1 && gain->array_values[0] == -12.0);
+        EXPECT_TRUE((gain->array_values.size() == 1) && (gain->array_values[0] == -12.0));
         auto const symbol = gain->string_of("symbol");
-        EXPECT_TRUE(symbol.has_value() && !symbol->empty());
+        EXPECT_TRUE(symbol.has_value() && (!symbol->empty()));
     }
 
     auto const mode = json_scan(find_op(texts, "widget", "\"Mode\""));
@@ -957,7 +958,7 @@ TEST(widget_bridge, end_to_end_specs_set_unsolicited_departure)
         EXPECT_TRUE(mute->hex64_of("ct") == 0x90E0F00000000002ULL);
         EXPECT_TRUE(mute->number_of("min") == 0.0);
         EXPECT_TRUE(mute->number_of("max") == 255.0);
-        EXPECT_TRUE(mute->array_values.size() == 1 && mute->array_values[0] == 255.0);
+        EXPECT_TRUE((mute->array_values.size() == 1) && (mute->array_values[0] == 255.0));
     }
 
     // ...and a small discrete integer linear is a select over its grid.
@@ -967,31 +968,31 @@ TEST(widget_bridge, end_to_end_specs_set_unsolicited_departure)
         EXPECT_TRUE(delay_type->string_of("kind") == "select");
         EXPECT_EQ(delay_type->array_key, std::string{"options"});
         EXPECT_EQ(delay_type->array_values.size(), 8U);
-        EXPECT_TRUE(delay_type->array_values.front() == 0.0 && delay_type->array_values.back() == 7.0);
+        EXPECT_TRUE((delay_type->array_values.front() == 0.0) && (delay_type->array_values.back() == 7.0));
         EXPECT_TRUE(delay_type->number_of("value") == 2.0);
         // The label provider's names ride beside the options.
         auto const* labels = delay_type->array_of("labels");
         EXPECT_TRUE(labels != nullptr);
         if (labels != nullptr) {
             EXPECT_EQ(labels->strings.size(), 8U);
-            EXPECT_TRUE(labels->strings[1] == "BESSEL" && labels->strings[7] == "CUSTOM_C");
+            EXPECT_TRUE((labels->strings[1] == "BESSEL") && (labels->strings[7] == "CUSTOM_C"));
         }
     }
 
     // Controls the provider does not enumerate carry no labels.
-    EXPECT_TRUE(mute.has_value() && mute->array_of("labels") == nullptr);
+    EXPECT_TRUE(mute.has_value() && (mute->array_of("labels") == nullptr));
 
     // The array control projects as a read-only meter bank with units.
     auto const levels = json_scan(find_op(texts, "widget", "\"Levels\""));
     EXPECT_TRUE(levels.has_value());
     if (levels.has_value()) {
         EXPECT_TRUE(levels->string_of("kind") == "meter");
-        EXPECT_TRUE(levels->find("ro") != nullptr && levels->find("ro")->bool_value);
-        EXPECT_TRUE(levels->number_of("min") == -90.0 && levels->number_of("max") == 20.0);
+        EXPECT_TRUE((levels->find("ro") != nullptr) && levels->find("ro")->bool_value);
+        EXPECT_TRUE((levels->number_of("min") == -90.0) && (levels->number_of("max") == 20.0));
         EXPECT_TRUE(levels->number_of("unit") == 176.0);
         EXPECT_TRUE(levels->find("group") == nullptr);  // block-less
         auto const* level_values = levels->array_of("values");
-        EXPECT_TRUE(level_values != nullptr && level_values->numbers.size() == 2 && level_values->numbers[0] == -26.5);
+        EXPECT_TRUE((level_values != nullptr) && (level_values->numbers.size() == 2) && (level_values->numbers[0] == -26.5));
     }
 
     // A multi-value linear control ships one localized label per value
@@ -1000,16 +1001,16 @@ TEST(widget_bridge, end_to_end_specs_set_unsolicited_departure)
     EXPECT_TRUE(temperature.has_value());
     if (temperature.has_value()) {
         EXPECT_TRUE(temperature->string_of("kind") == "slider");
-        EXPECT_TRUE(temperature->find("ro") != nullptr && temperature->find("ro")->bool_value);
+        EXPECT_TRUE((temperature->find("ro") != nullptr) && temperature->find("ro")->bool_value);
         EXPECT_TRUE(temperature->number_of("unit_multiplier") == -2.0);
         auto const* labels = temperature->array_of("labels");
         EXPECT_TRUE(labels != nullptr);
         if (labels != nullptr) {
             EXPECT_EQ(labels->strings.size(), 3U);
-            EXPECT_TRUE(labels->strings[0] == "NVME" && labels->strings[1] == "CPU" && labels->strings[2].empty());
+            EXPECT_TRUE((labels->strings[0] == "NVME") && (labels->strings[1] == "CPU") && labels->strings[2].empty());
         }
         auto const* currents = temperature->array_of("values");
-        EXPECT_TRUE(currents != nullptr && currents->numbers.size() == 3 && currents->numbers[1] == 7200.0);
+        EXPECT_TRUE((currents != nullptr) && (currents->numbers.size() == 3) && (currents->numbers[1] == 7200.0));
     }
 
     EXPECT_TRUE(!find_op(texts, "entity_done").empty());
@@ -1017,7 +1018,7 @@ TEST(widget_bridge, end_to_end_specs_set_unsolicited_departure)
     // The bridge registered for unsolicited notifications.
     bool registered = false;
     for (auto const& s : h.fake->sent()) {
-        registered = registered || (s.command == AEM_COMMAND_REGISTER_UNSOLICITED_NOTIFICATION && s.target == DEVICE);
+        registered = registered || ((s.command == AEM_COMMAND_REGISTER_UNSOLICITED_NOTIFICATION) && (s.target == DEVICE));
     }
     EXPECT_TRUE(registered);
 
@@ -1044,7 +1045,7 @@ TEST(widget_bridge, end_to_end_specs_set_unsolicited_departure)
     EXPECT_TRUE(confirmed.has_value());
     if (confirmed.has_value()) {
         EXPECT_TRUE(confirmed->number_of("control") == 0.0);
-        EXPECT_TRUE(confirmed->array_values.size() == 1 && confirmed->array_values[0] == -6.0);
+        EXPECT_TRUE((confirmed->array_values.size() == 1) && (confirmed->array_values[0] == -6.0));
     }
 
     // -- a rejected SET reports an error --
@@ -1059,7 +1060,7 @@ TEST(widget_bridge, end_to_end_specs_set_unsolicited_departure)
     auto const flipped = json_scan(find_op(texts, "value", "\"control\":2"));
     EXPECT_TRUE(flipped.has_value());
     if (flipped.has_value()) {
-        EXPECT_TRUE(flipped->array_values.size() == 1 && flipped->array_values[0] == 1.0);
+        EXPECT_TRUE((flipped->array_values.size() == 1) && (flipped->array_values[0] == 1.0));
     }
 
     // -- a read-only control's change comes as an unsolicited GET_CONTROL (IEEE 1722.1-2021 7.5.2: "the
@@ -1070,7 +1071,7 @@ TEST(widget_bridge, end_to_end_specs_set_unsolicited_departure)
     auto const read_back = json_scan(find_op(texts, "value", "\"control\":2"));
     EXPECT_TRUE(read_back.has_value());
     if (read_back.has_value()) {
-        EXPECT_TRUE(read_back->array_values.size() == 1 && read_back->array_values[0] == 0.0);
+        EXPECT_TRUE((read_back->array_values.size() == 1) && (read_back->array_values[0] == 0.0));
     }
     // One that failed is no news of a value.
     h.fake->sink().on_unsolicited(DEVICE, AEM_COMMAND_GET_CONTROL, AEM_STATUS_NO_SUCH_DESCRIPTOR, unsolicited_body);
@@ -1090,10 +1091,10 @@ TEST(widget_bridge, end_to_end_specs_set_unsolicited_departure)
         EXPECT_TRUE(source_sel->number_of("control") == 0.0);
         auto const* options = source_sel->array_of("options");
         auto const* labels = source_sel->array_of("labels");
-        EXPECT_TRUE(options != nullptr && options->numbers.size() == 2);
-        EXPECT_TRUE(labels != nullptr && labels->strings.size() == 2);
+        EXPECT_TRUE((options != nullptr) && (options->numbers.size() == 2));
+        EXPECT_TRUE((labels != nullptr) && (labels->strings.size() == 2));
         EXPECT_TRUE(source_sel->number_of("value") == 1.0);  // current = second source
-        EXPECT_FALSE(source_sel->find("ro") != nullptr && source_sel->find("ro")->bool_value);
+        EXPECT_FALSE((source_sel->find("ro") != nullptr) && source_sel->find("ro")->bool_value);
     }
 
     // Select the first source; the fake backend sees the raw triple.
@@ -1123,7 +1124,7 @@ TEST(widget_bridge, end_to_end_specs_set_unsolicited_departure)
     EXPECT_TRUE(sel_value.has_value());
     if (sel_value.has_value()) {
         EXPECT_TRUE(sel_value->number_of("control") == 0.0);
-        EXPECT_TRUE(sel_value->array_values.size() == 1 && sel_value->array_values[0] == 0.0);
+        EXPECT_TRUE((sel_value->array_values.size() == 1) && (sel_value->array_values[0] == 0.0));
     }
 
     // Unsolicited selector change from another controller: back to source 1.
@@ -1138,7 +1139,7 @@ TEST(widget_bridge, end_to_end_specs_set_unsolicited_departure)
     auto const sel_unsol = json_scan(find_op(texts, "value", "\"d\":\"sel\""));
     EXPECT_TRUE(sel_unsol.has_value());
     if (sel_unsol.has_value()) {
-        EXPECT_TRUE(sel_unsol->array_values.size() == 1 && sel_unsol->array_values[0] == 1.0);
+        EXPECT_TRUE((sel_unsol->array_values.size() == 1) && (sel_unsol->array_values[0] == 1.0));
     }
 
     // -- MATRIX: grid spec, chunked load, cell set, unsolicited region --
@@ -1147,22 +1148,22 @@ TEST(widget_bridge, end_to_end_specs_set_unsolicited_departure)
     if (routing.has_value()) {
         EXPECT_TRUE(routing->string_of("d") == "mx");
         EXPECT_TRUE(routing->string_of("kind") == "matrix");
-        EXPECT_TRUE(routing->number_of("width") == 4.0 && routing->number_of("height") == 3.0);
-        EXPECT_TRUE(routing->number_of("min") == -90.0 && routing->number_of("max") == 10.0);
+        EXPECT_TRUE((routing->number_of("width") == 4.0) && (routing->number_of("height") == 3.0));
+        EXPECT_TRUE((routing->number_of("min") == -90.0) && (routing->number_of("max") == 10.0));
         EXPECT_TRUE(routing->number_of("unit") == 176.0);
         auto const* grid = routing->array_of("values");
-        EXPECT_TRUE(grid != nullptr && grid->numbers.size() == 12);
+        EXPECT_TRUE((grid != nullptr) && (grid->numbers.size() == 12));
         auto const* rows = routing->array_of("rows");
         EXPECT_TRUE(rows != nullptr);
         if (rows != nullptr) {
-            EXPECT_TRUE(rows->strings.size() == 3 && rows->strings[0] == "Mic A" && rows->strings[2] == "Playback");
+            EXPECT_TRUE((rows->strings.size() == 3) && (rows->strings[0] == "Mic A") && (rows->strings[2] == "Playback"));
         }
     }
 
     // The bridge asked for the whole grid in one region (12 cells fit).
     FakeService::Sent* grid_get = nullptr;
     for (auto& s : h.fake->sent()) {
-        if (s.command == AEM_COMMAND_GET_MATRIX && !s.completed) {
+        if ((s.command == AEM_COMMAND_GET_MATRIX) && (!s.completed)) {
             grid_get = &s;
         }
     }
@@ -1183,7 +1184,7 @@ TEST(widget_bridge, end_to_end_specs_set_unsolicited_departure)
     if (grid_push.has_value()) {
         EXPECT_TRUE(grid_push->number_of("at") == 0.0);
         auto const* run = grid_push->array_of("values");
-        EXPECT_TRUE(run != nullptr && run->numbers.size() == 12 && run->numbers[5] == -5.0);
+        EXPECT_TRUE((run != nullptr) && (run->numbers.size() == 12) && (run->numbers[5] == -5.0));
     }
 
     // Set one crosspoint: at 6 = row 1, column 2.
@@ -1206,7 +1207,7 @@ TEST(widget_bridge, end_to_end_specs_set_unsolicited_departure)
     auto const cell_push = json_scan(find_op(texts, "value", "\"at\":6"));
     EXPECT_TRUE(cell_push.has_value());
     if (cell_push.has_value()) {
-        EXPECT_TRUE(cell_push->array_values.size() == 1 && cell_push->array_values[0] == -3.0);
+        EXPECT_TRUE((cell_push->array_values.size() == 1) && (cell_push->array_values[0] == -3.0));
     }
 
     // Unsolicited region from another controller: cell 11 (row 2, col 3).
@@ -1216,7 +1217,7 @@ TEST(widget_bridge, end_to_end_specs_set_unsolicited_departure)
     auto const unsol_push = json_scan(find_op(texts, "value", "\"at\":11"));
     EXPECT_TRUE(unsol_push.has_value());
     if (unsol_push.has_value()) {
-        EXPECT_TRUE(unsol_push->array_values.size() == 1 && unsol_push->array_values[0] == 5.0);
+        EXPECT_TRUE((unsol_push->array_values.size() == 1) && (unsol_push->array_values[0] == 5.0));
     }
 
     // -- live-value sweep: registration confirmation triggers paced
@@ -1228,7 +1229,7 @@ TEST(widget_bridge, end_to_end_specs_set_unsolicited_departure)
         h.turns(2);
         bool completed_one = false;
         for (auto& sent : h.fake->sent()) {
-            if (sent.command != AEM_COMMAND_GET_CONTROL || sent.completed || !sent.completion) {
+            if ((sent.command != AEM_COMMAND_GET_CONTROL) || sent.completed || (!sent.completion)) {
                 continue;
             }
             if (sent.payload.size() < 4) {
@@ -1285,7 +1286,7 @@ TEST(widget_bridge, end_to_end_specs_set_unsolicited_departure)
                 .response = response});
             completed_one = true;
         }
-        if (!completed_one && swept.size() >= 8) {
+        if ((!completed_one) && (swept.size() >= 8)) {
             break;
         }
     }
@@ -1294,7 +1295,7 @@ TEST(widget_bridge, end_to_end_specs_set_unsolicited_departure)
     auto const live_gain = json_scan(find_op(texts, "value", "\"control\":0,\"values\""));
     EXPECT_TRUE(live_gain.has_value());
     if (live_gain.has_value()) {
-        EXPECT_TRUE(live_gain->array_values.size() == 1 && live_gain->array_values[0] == -24.0);
+        EXPECT_TRUE((live_gain->array_values.size() == 1) && (live_gain->array_values[0] == -24.0));
     }
     // Unchanged sweep answers stay quiet.
     EXPECT_TRUE(find_op(texts, "value", "\"control\":4").empty());
@@ -1341,11 +1342,11 @@ TEST(widget_bridge, avb_interface_detail_and_live_gptp_state)
     bool asked = false;
     bool reread = false;
     for (auto const& s : h.fake->sent()) {
-        if (s.command == AEM_COMMAND_GET_AVB_INFO && s.payload.size() == 4 && s.payload[1] == 0x09) {
+        if ((s.command == AEM_COMMAND_GET_AVB_INFO) && (s.payload.size() == 4) && (s.payload[1] == 0x09)) {
             asked = true;
         }
-        if (s.command == AEM_COMMAND_READ_DESCRIPTOR && s.payload.size() == AemReadDescriptorCommandPayload::LENGTH &&
-            s.payload[5] == 0x09 && s.payload[7] == 0) {
+        if ((s.command == AEM_COMMAND_READ_DESCRIPTOR) && (s.payload.size() == AemReadDescriptorCommandPayload::LENGTH) &&
+            (s.payload[5] == 0x09) && (s.payload[7] == 0)) {
             reread = true;
         }
     }
@@ -1404,8 +1405,8 @@ TEST(widget_bridge, avb_interface_detail_and_live_gptp_state)
     if (live.has_value()) {
         auto const* tc = live->array_of("msrp_tc");
         auto const* vlan = live->array_of("msrp_vlan");
-        EXPECT_TRUE(tc != nullptr && tc->numbers.size() == 1 && tc->numbers[0] == 0.0);
-        EXPECT_TRUE(vlan != nullptr && vlan->numbers.size() == 1 && vlan->numbers[0] == 2.0);
+        EXPECT_TRUE((tc != nullptr) && (tc->numbers.size() == 1) && (tc->numbers[0] == 0.0));
+        EXPECT_TRUE((vlan != nullptr) && (vlan->numbers.size() == 1) && (vlan->numbers[0] == 2.0));
     }
 
     // An unsolicited GET_AVB_INFO with a new grandmaster pushes again...
@@ -1414,7 +1415,7 @@ TEST(widget_bridge, avb_interface_detail_and_live_gptp_state)
     h.fake->sink().on_unsolicited(DEVICE, AEM_COMMAND_GET_AVB_INFO, AEM_STATUS_SUCCESS, response);
     texts = collect(h, client, 4);
     auto const pushed = json_scan(find_op(texts, "avb_info"));
-    EXPECT_TRUE(pushed.has_value() && pushed->hex64_of("gm") == 0x0001F2FFFE006882ULL);
+    EXPECT_TRUE(pushed.has_value() && (pushed->hex64_of("gm") == 0x0001F2FFFE006882ULL));
 
     // ...and a late client gets the interface and its live state on replay.
     WsClient late{h.addr()};
@@ -1422,7 +1423,7 @@ TEST(widget_bridge, avb_interface_detail_and_live_gptp_state)
     auto const replay = collect(h, late, 20);
     EXPECT_TRUE(!find_op(replay, "interface").empty());
     auto const replayed = json_scan(find_op(replay, "avb_info"));
-    EXPECT_TRUE(replayed.has_value() && replayed->hex64_of("gm") == 0x0001F2FFFE006882ULL);
+    EXPECT_TRUE(replayed.has_value() && (replayed->hex64_of("gm") == 0x0001F2FFFE006882ULL));
 }
 
 namespace {
@@ -1439,7 +1440,7 @@ auto last_clock_source(std::vector<std::string> const& texts) -> double
     double source = -1.0;
     for (auto const& t : texts) {
         auto const msg = json_scan(t);
-        if (msg.has_value() && msg->string_of("op") == "clock") {
+        if (msg.has_value() && (msg->string_of("op") == "clock")) {
             source = msg->number_of("source").value_or(-1.0);
         }
     }
@@ -1464,7 +1465,7 @@ TEST(widget_bridge, the_clock_source_in_force_reaches_the_browser)
         EXPECT_TRUE(clock->string_of("name") == "Media");
         EXPECT_TRUE(clock->number_of("source") == 0.0);
         auto const* const names = clock->array_of("source_names");
-        EXPECT_TRUE(names != nullptr && names->strings == (std::vector<std::string>{"Local", "Input 1", "Input 2"}));
+        EXPECT_TRUE((names != nullptr) && (names->strings == (std::vector<std::string>{"Local", "Input 1", "Input 2"})));
     }
 
     // Read once registration is confirmed: the descriptor said 0, it is 1.
@@ -1567,9 +1568,9 @@ auto control_rereads(Harness& h, uint16_t const index) -> int
     int count = 0;
     for (auto const& sent : h.fake->sent()) {
         AemReadDescriptorCommandPayload asked{};
-        if (sent.command == AEM_COMMAND_READ_DESCRIPTOR && sent.payload.size() >= AemReadDescriptorCommandPayload::LENGTH) {
+        if ((sent.command == AEM_COMMAND_READ_DESCRIPTOR) && (sent.payload.size() >= AemReadDescriptorCommandPayload::LENGTH)) {
             span_load(asked, make_const_span(sent.payload).first(AemReadDescriptorCommandPayload::LENGTH));
-            count += asked.descriptor_type.get() == DESCRIPTOR_CONTROL && asked.descriptor_index.get() == index ? 1 : 0;
+            count += (asked.descriptor_type.get() == DESCRIPTOR_CONTROL) && (asked.descriptor_index.get() == index) ? 1 : 0;
         }
     }
     return count;
@@ -1604,7 +1605,7 @@ TEST(widget_bridge, a_control_the_entity_does_not_know_is_marked_and_read_again_
     EXPECT_TRUE(levels.find("\"unknown\":true") != std::string::npos);
     // A control the entity knows says nothing of it.
     auto const gain = find_op(built, "widget", "\"name\":\"Gain\"");
-    EXPECT_TRUE(!gain.empty() && gain.find("unknown") == std::string::npos);
+    EXPECT_TRUE((!gain.empty()) && (gain.find("unknown") == std::string::npos));
     EXPECT_EQ(control_rereads(h, 5), 0);
 
     // The entity tells of a value while the control is still not known: the descriptor is read
@@ -1648,7 +1649,7 @@ TEST(widget_bridge, a_control_the_entity_does_not_know_is_marked_and_read_again_
     EXPECT_TRUE(upgrade(h, late));
     auto const replay = collect(h, late, 20);
     auto const levels_now = find_op(replay, "widget", "\"name\":\"Levels\"");
-    EXPECT_TRUE(!levels_now.empty() && levels_now.find("unknown") == std::string::npos);
+    EXPECT_TRUE((!levels_now.empty()) && (levels_now.find("unknown") == std::string::npos));
 }
 
 namespace {
@@ -1662,7 +1663,7 @@ auto control_widgets(Harness const& h) -> std::vector<uint16_t>
         return out;
     }
     for (auto const& spec : found->second.widgets) {
-        if (!spec.is_selector && !spec.is_matrix) {
+        if ((!spec.is_selector) && (!spec.is_matrix)) {
             out.push_back(spec.control_index);
         }
     }
@@ -1673,7 +1674,7 @@ auto control_widgets(Harness const& h) -> std::vector<uint16_t>
 auto group_of_control(Harness const& h, uint16_t const index) -> std::string
 {
     for (auto const& spec : h.bridge->entities().at(DEVICE).widgets) {
-        if (!spec.is_selector && !spec.is_matrix && spec.control_index == index) {
+        if ((!spec.is_selector) && (!spec.is_matrix) && (spec.control_index == index)) {
             return spec.group;
         }
     }
@@ -1791,7 +1792,7 @@ auto host_has_ipv6_loopback() -> bool
 {
     auto const at = net::SocketAddress::ipv6_loopback(0);
     int const fd = ::socket(AF_INET6, SOCK_STREAM, 0);
-    bool const bound = fd >= 0 && ::bind(fd, at.sockaddr(), at.length()) == 0;
+    bool const bound = (fd >= 0) && (::bind(fd, at.sockaddr(), at.length()) == 0);
     if (fd >= 0) {
         ::close(fd);
     }
@@ -1827,7 +1828,7 @@ TEST(widget_bridge, connections_reach_the_browser_and_requests_are_answered)
     h.fake->add_entity(DEVICE);
     h.turns(20);
     WsClient client{h.addr()};
-    EXPECT_TRUE(client.fd >= 0 && upgrade(h, client));
+    EXPECT_TRUE((client.fd >= 0) && upgrade(h, client));
     EXPECT_TRUE(!find_op(collect(h, client, 5), "hello", "\"connections\":true").empty());
 
     Eui64 const listener{0x00, 0x11, 0x22, 0xFF, 0xFE, 0x00, 0x00, 0x07};
@@ -1932,7 +1933,7 @@ TEST(widget_bridge, offline_mode_serves_and_persists)
     EXPECT_TRUE(gain.has_value());
     if (gain.has_value()) {
         EXPECT_TRUE(gain->string_of("group") == "Input 1");
-        EXPECT_TRUE(gain->array_values.size() == 1 && gain->array_values[0] == -12.0);  // authored current
+        EXPECT_TRUE((gain->array_values.size() == 1) && (gain->array_values[0] == -12.0));  // authored current
     }
     EXPECT_TRUE(!find_op(texts, "entity_done").empty());
 
@@ -1943,7 +1944,7 @@ TEST(widget_bridge, offline_mode_serves_and_persists)
     auto const confirmed = json_scan(find_op(texts, "value", "\"control\":0,\"values\""));
     EXPECT_TRUE(confirmed.has_value());
     if (confirmed.has_value()) {
-        EXPECT_TRUE(confirmed->array_values.size() == 1 && confirmed->array_values[0] == -6.0);
+        EXPECT_TRUE((confirmed->array_values.size() == 1) && (confirmed->array_values[0] == -6.0));
     }
     // A client GET always answers, even though the stored -6 equals the
     // spec's current (only the sweep and unsolicited pushes suppress
@@ -1953,24 +1954,24 @@ TEST(widget_bridge, offline_mode_serves_and_persists)
     auto const readback = json_scan(find_op(texts, "value", "\"control\":0,\"values\""));
     EXPECT_TRUE(readback.has_value());
     if (readback.has_value()) {
-        EXPECT_TRUE(readback->array_values.size() == 1 && readback->array_values[0] == -6.0);
+        EXPECT_TRUE((readback->array_values.size() == 1) && (readback->array_values[0] == -6.0));
     }
     client.send_text_frame(R"({"op":"set","entity":"0x70b3d5edc2000042","control":0,"values":[-7]})");
     texts = collect(h, client, 6);
     auto const again = json_scan(find_op(texts, "value", "\"control\":0,\"values\""));
-    EXPECT_TRUE(again.has_value() && again->array_values.size() == 1 && again->array_values[0] == -7.0);
+    EXPECT_TRUE(again.has_value() && (again->array_values.size() == 1) && (again->array_values[0] == -7.0));
 
     // Matrix cell set persists and fans out through the same pipeline.
     client.send_text_frame(R"({"op":"set","entity":"0x70b3d5edc2000042","control":0,"d":"mx","at":6,"values":[-3]})");
     texts = collect(h, client, 6);
     auto const cell = json_scan(find_op(texts, "value", "\"at\":6"));
-    EXPECT_TRUE(cell.has_value() && cell->array_values.size() == 1 && cell->array_values[0] == -3.0);
+    EXPECT_TRUE(cell.has_value() && (cell->array_values.size() == 1) && (cell->array_values[0] == -3.0));
 
     // Selector set round-trips against the authored source list.
     client.send_text_frame(R"({"op":"set","entity":"0x70b3d5edc2000042","control":0,"d":"sel","values":[0]})");
     texts = collect(h, client, 6);
     auto const sel = json_scan(find_op(texts, "value", "\"d\":\"sel\""));
-    EXPECT_TRUE(sel.has_value() && sel->array_values.size() == 1 && sel->array_values[0] == 0.0);
+    EXPECT_TRUE(sel.has_value() && (sel->array_values.size() == 1) && (sel->array_values[0] == 0.0));
 
     // So does the clock source, and a later read still has it.
     client.send_text_frame(R"({"op":"set_clock","entity":"0x70b3d5edc2000042","domain":0,"source":2})");
@@ -2045,10 +2046,10 @@ TEST(widget_bridge, jumbo_entity_sends_groups_and_scopes_replay)
     }
     EXPECT_TRUE(groups_frames.size() >= 2);
     for (auto const& frame : groups_frames) {
-        EXPECT_TRUE(frame.size() < 4096 - 16);
+        EXPECT_TRUE(frame.size() < (4096 - 16));
     }
-    EXPECT_TRUE(!groups_frames.empty() && groups_frames.front().find(R"("seq":0)") != std::string::npos);
-    EXPECT_TRUE(!groups_frames.empty() && groups_frames.back().find(R"("last":true)") != std::string::npos);
+    EXPECT_TRUE((!groups_frames.empty()) && (groups_frames.front().find(R"("seq":0)") != std::string::npos));
+    EXPECT_TRUE((!groups_frames.empty()) && (groups_frames.back().find(R"("last":true)") != std::string::npos));
     // CONTROL_BLOCK "Input 1" spans controls 0..4, "Blk k" covers control
     // 7+k, and the remaining controls plus the selector and matrix ride
     // block-less in the "" bucket: 602 - 5 - 299 = 298.
@@ -2068,7 +2069,7 @@ TEST(widget_bridge, jumbo_entity_sends_groups_and_scopes_replay)
     std::size_t specs = 0;
     for (auto const& t : texts) {
         auto const msg = json_scan(t);
-        if (msg.has_value() && msg->string_of("op") == "widget") {
+        if (msg.has_value() && (msg->string_of("op") == "widget")) {
             ++specs;
         }
     }

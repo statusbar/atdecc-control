@@ -127,17 +127,17 @@ class Instance
         distribute_dirty();
         for (SubscriptionId id = 0; id < SubscriptionId(subs_.size()); ++id) {
             auto& slot = subs_[id];
-            if (!slot.alive || slot.sub.interest.none()) {
+            if ((!slot.alive) || slot.sub.interest.none()) {
                 continue;
             }
             auto refresh_ns = std::uint64_t(slot.sub.refresh_ms) * 1'000'000u;
             auto throttle_ns = std::uint64_t(slot.sub.throttle_ms) * 1'000'000u;
-            if (now_ns - slot.last_refresh_ns >= refresh_ns) {
+            if ((now_ns - slot.last_refresh_ns) >= refresh_ns) {
                 emit(id, slot.sub.interest);
                 slot.accum.clear();
                 slot.last_refresh_ns = now_ns;
                 slot.last_emit_ns = now_ns;
-            } else if (slot.accum.any() && (slot.last_emit_ns == 0 || now_ns - slot.last_emit_ns >= throttle_ns)) {
+            } else if (slot.accum.any() && ((slot.last_emit_ns == 0) || ((now_ns - slot.last_emit_ns) >= throttle_ns))) {
                 emit(id, slot.accum);
                 slot.accum.clear();
                 slot.last_emit_ns = now_ns;

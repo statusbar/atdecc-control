@@ -62,7 +62,7 @@ void append_double(std::string& out, double value)
     char buf[32];
     auto const n = std::snprintf(buf, sizeof buf, "%.17g", value);
     // JSON has no inf/nan; the subprotocol substitutes null.
-    if (n <= 0 || std::strstr(buf, "inf") != nullptr || std::strstr(buf, "nan") != nullptr) {
+    if ((n <= 0) || (std::strstr(buf, "inf") != nullptr) || (std::strstr(buf, "nan") != nullptr)) {
         out.append("null");
         return;
     }
@@ -185,7 +185,7 @@ struct Scanner
 
     void skip_ws()
     {
-        while (at < text.size() && std::isspace(static_cast<unsigned char>(text[at])) != 0) {
+        while ((at < text.size()) && (std::isspace(static_cast<unsigned char>(text[at])) != 0)) {
             ++at;
         }
     }
@@ -199,7 +199,7 @@ struct Scanner
     [[nodiscard]] bool accept(char c)
     {
         skip_ws();
-        if (at < text.size() && text[at] == c) {
+        if ((at < text.size()) && (text[at] == c)) {
             ++at;
             return true;
         }
@@ -252,14 +252,14 @@ struct Scanner
                 case 'f':
                     out.push_back('\f');
                     break;
-                case 'u': {
-                    if (at + 4 > text.size()) {
+                case 'u': {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+                    if ((at + 4) > text.size()) {
                         return false;
                     }
                     char hex[5] = {text[at], text[at + 1], text[at + 2], text[at + 3], 0};
                     char* end = nullptr;
                     auto const code = std::strtoul(hex, &end, 16);
-                    if (end != hex + 4) {
+                    if (end != (hex + 4)) {
                         return false;
                     }
                     at += 4;
@@ -285,12 +285,12 @@ struct Scanner
     }
 
     [[nodiscard]] bool number(double& out)
-    {
+    {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         skip_ws();
         auto const start = at;
-        while (at < text.size() &&
-               (std::isdigit(static_cast<unsigned char>(text[at])) != 0 || text[at] == '-' || text[at] == '+' || text[at] == '.' ||
-                text[at] == 'e' || text[at] == 'E')) {
+        while ((at < text.size()) &&
+               ((std::isdigit(static_cast<unsigned char>(text[at])) != 0) || (text[at] == '-') || (text[at] == '+') ||
+                (text[at] == '.') || (text[at] == 'e') || (text[at] == 'E'))) {
             ++at;
         }
         if (at == start) {
@@ -299,7 +299,7 @@ struct Scanner
         std::string const lit{text.substr(start, at - start)};
         char* end = nullptr;
         out = std::strtod(lit.c_str(), &end);
-        return end == lit.c_str() + lit.size();
+        return end == (lit.c_str() + lit.size());
     }
 
     [[nodiscard]] bool literal(std::string_view word)
@@ -338,7 +338,7 @@ JsonMessage::Array const* JsonMessage::array_of(std::string_view key) const noex
 std::optional<std::string_view> JsonMessage::string_of(std::string_view key) const noexcept
 {
     auto const* f = find(key);
-    if (f == nullptr || f->kind != Field::Kind::string) {
+    if ((f == nullptr) || (f->kind != Field::Kind::string)) {
         return std::nullopt;
     }
     return std::string_view{f->string_value};
@@ -347,7 +347,7 @@ std::optional<std::string_view> JsonMessage::string_of(std::string_view key) con
 std::optional<double> JsonMessage::number_of(std::string_view key) const noexcept
 {
     auto const* f = find(key);
-    if (f == nullptr || f->kind != Field::Kind::number) {
+    if ((f == nullptr) || (f->kind != Field::Kind::number)) {
         return std::nullopt;
     }
     return f->number_value;
@@ -356,17 +356,17 @@ std::optional<double> JsonMessage::number_of(std::string_view key) const noexcep
 std::optional<std::uint64_t> JsonMessage::hex64_of(std::string_view key) const noexcept
 {
     auto const s = string_of(key);
-    if (!s || s->size() < 3 || s->size() > 18 || !s->starts_with("0x")) {
+    if ((!s) || (s->size() < 3) || (s->size() > 18) || (!s->starts_with("0x"))) {
         return std::nullopt;
     }
     std::uint64_t v = 0;
     for (char const c : s->substr(2)) {
         int digit;
-        if (c >= '0' && c <= '9') {
+        if ((c >= '0') && (c <= '9')) {
             digit = c - '0';
-        } else if (c >= 'a' && c <= 'f') {
+        } else if ((c >= 'a') && (c <= 'f')) {
             digit = 10 + (c - 'a');
-        } else if (c >= 'A' && c <= 'F') {
+        } else if ((c >= 'A') && (c <= 'F')) {
             digit = 10 + (c - 'A');
         } else {
             return std::nullopt;
@@ -384,7 +384,7 @@ std::optional<JsonMessage> json_scan(std::string_view text)
         return std::nullopt;
     }
     if (!s.accept('}')) {
-        while (true) {
+        while (true) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
             JsonMessage::Field field;
             if (!s.string(field.key)) {
                 return std::nullopt;
@@ -437,7 +437,7 @@ std::optional<JsonMessage> json_scan(std::string_view text)
                     msg.array_values = array.numbers;
                 }
                 msg.arrays.push_back(std::move(array));
-            } else if (c == 't' || c == 'f') {
+            } else if ((c == 't') || (c == 'f')) {
                 field.kind = JsonMessage::Field::Kind::boolean;
                 if (s.literal("true")) {
                     field.bool_value = true;

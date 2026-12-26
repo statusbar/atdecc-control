@@ -89,11 +89,11 @@ bool entity_id_in_use(std::string const& interface_name, std::uint64_t id_bits)
         ieee::Eui48 dst{};
         while (true) {
             auto result = context.recv(&src, &dst, buf);
-            if (!result || *result <= 0) {
+            if ((!result) || (*result <= 0)) {
                 break;
             }
             auto payload = std::span<std::uint8_t const>{buf.data(), std::size_t(*result)};
-            if (!payload.empty() && payload[0] == avtp::AvtpSubtype::adp && payload.size() >= AdpDu::LENGTH) {
+            if ((!payload.empty()) && (payload[0] == avtp::AvtpSubtype::adp) && (payload.size() >= AdpDu::LENGTH)) {
                 AdpDu adp{};
                 span_load(adp, payload);
                 controller.receive_adp(adp, src, std::int64_t(now_ns()));
@@ -126,10 +126,10 @@ bool wait_for_southbound(char const* what, itc::StopToken const& stop, Connect&&
             return true;
         }
         ++failed_attempts;
-        if (failed_attempts == 1 || failed_attempts % 120 == 0) {
+        if ((failed_attempts == 1) || ((failed_attempts % 120) == 0)) {
             fprintf(stderr, "%s failed (attempt %u): %s; retrying every 5 s\n", what, failed_attempts, error());
         }
-        for (int i = 0; i < 50 && !stop.stop_requested(); ++i) {
+        for (int i = 0; (i < 50) && (!stop.stop_requested()); ++i) {
             usleep(100000);
         }
     }
@@ -165,7 +165,7 @@ int main(int argc, char** argv)
     unsigned max = 128;
     for (int i = 4; i < argc; ++i) {
         std::string arg = argv[i];
-        auto next = [&]() -> char const* { return i + 1 < argc ? argv[++i] : nullptr; };
+        auto next = [&]() -> char const* { return (i + 1) < argc ? argv[++i] : nullptr; };
         if (arg == "--discover") {
             discover = true;
         } else if (arg == "--port") {
@@ -194,7 +194,7 @@ int main(int argc, char** argv)
             config.southbound_ping_timeout_ms = unsigned(atoi(v));
         } else if (arg == "--shape") {
             auto v = next();
-            if (!v || !parse_nadia_shape(v, config.shape)) {
+            if ((!v) || (!parse_nadia_shape(v, config.shape))) {
                 fprintf(stderr, "bad --shape (expected inputs=N,buses=N,outputs=N,listens=N,vgroups=N,bands=N)\n");
                 return 2;
             }
@@ -229,7 +229,7 @@ int main(int argc, char** argv)
         config.shape = discover_nadia_shape(probe, max, stderr);
         probe.close();
     }
-    if (config.shape.inputs + config.shape.buses + config.shape.outputs + config.shape.listens + config.shape.vgroups == 0) {
+    if ((config.shape.inputs + config.shape.buses + config.shape.outputs + config.shape.listens + config.shape.vgroups) == 0) {
         fprintf(stderr, "nadia-cp-proxy: the design has no channels (nothing loaded?) — refusing to start\n");
         return 1;
     }
@@ -280,7 +280,7 @@ int main(int argc, char** argv)
     // back, when the full state is re-requested and re-subscribed. No
     // manual restart is needed after a network outage or a device reboot.
     unsigned failed_attempts = 0;
-    while (!stop.stop_requested()) {
+    while (!stop.stop_requested()) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         (void)reactor.poll_once(10);
         // Southbound drain is non-blocking: the reactor is the only
         // sleeper, so AECP responses go out with no added latency.
@@ -296,11 +296,11 @@ int main(int argc, char** argv)
             continue;
         }
         ++failed_attempts;
-        if (failed_attempts == 1 || failed_attempts % 120 == 0) {
+        if ((failed_attempts == 1) || ((failed_attempts % 120) == 0)) {
             fprintf(
                 stderr, "reconnect failed (attempt %u): %s; retrying every 5 s\n", failed_attempts, proxy.client().error().c_str());
         }
-        for (int i = 0; i < 500 && !stop.stop_requested(); ++i) {
+        for (int i = 0; (i < 500) && (!stop.stop_requested()); ++i) {
             (void)reactor.poll_once(10);
         }
     }

@@ -116,7 +116,7 @@ class Bitset
     /// change fan-out: accum |= dirty & interest.
     void or_and(Bitset const& a, Bitset const& b)
     {
-        assert(bit_count_ == a.bit_count_ && bit_count_ == b.bit_count_);
+        assert((bit_count_ == a.bit_count_) && (bit_count_ == b.bit_count_));
         for (std::size_t i = 0; i < words_.size(); ++i) {
             words_[i] |= a.words_[i] & b.words_[i];
         }
@@ -144,7 +144,7 @@ class Bitset
     void mask_tail()
     {
         auto rem = bit_count_ % WORD_BITS;
-        if (rem != 0 && !words_.empty()) {
+        if ((rem != 0) && (!words_.empty())) {
             words_.back() &= (std::uint64_t(1) << rem) - 1;
         }
     }

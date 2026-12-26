@@ -76,7 +76,7 @@ struct SceneHarness
             return {};
         }
         int const fd = ::socket(a->family(), SOCK_STREAM, 0);
-        if (fd < 0 || ::connect(fd, a->sockaddr(), a->length()) < 0) {
+        if ((fd < 0) || (::connect(fd, a->sockaddr(), a->length()) < 0)) {
             if (fd >= 0) {
                 ::close(fd);
             }
@@ -101,11 +101,11 @@ struct SceneHarness
                 continue;
             }
             auto const cl_at = rx.find("Content-Length: ");
-            if (cl_at == std::string::npos || cl_at > head_end) {
+            if ((cl_at == std::string::npos) || (cl_at > head_end)) {
                 break;
             }
             auto const body_len = size_t(std::atoll(rx.c_str() + cl_at + 16));
-            if (rx.size() >= head_end + 4 + body_len) {
+            if (rx.size() >= (head_end + 4 + body_len)) {
                 ::close(fd);
                 return rx.substr(head_end + 4, body_len);
             }

@@ -56,8 +56,8 @@ struct FakeNadia
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
         addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        if (listen_fd < 0 || ::bind(listen_fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0 ||
-            ::listen(listen_fd, 1) != 0) {
+        if ((listen_fd < 0) || (::bind(listen_fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) ||
+            (::listen(listen_fd, 1) != 0)) {
             return false;
         }
         socklen_t len = sizeof addr;
@@ -255,7 +255,7 @@ TEST(nadia_proxy, loopback_mirror_both_directions)
         return nanoavb::DescriptorId{{0, DESCRIPTOR_CONTROL, ref.descriptor_index}, 0};
     };
     auto wait_for_set = [&](std::string const& want) {
-        for (int i = 0; i < 50 && !contains(fake.sets(), want); ++i) {
+        for (int i = 0; (i < 50) && (!contains(fake.sets(), want)); ++i) {
             proxy.poll(100, now++);
         }
         proxy.poll(50, now++);
@@ -341,7 +341,7 @@ TEST(nadia_proxy, loopback_mirror_both_directions)
     fake.push("Got: Input 1 Bus 2 Level = -3");
     fake.push("Got (req-7): Input 3 Address = Stage L");
     auto bus2 = proxy.ns().resolve_path("/input/1/bus/2/level");
-    for (int i = 0; i < 50 && !proxy.mirror().reported().test(*bus2); ++i) {
+    for (int i = 0; (i < 50) && (!proxy.mirror().reported().test(*bus2)); ++i) {
         proxy.poll(100, now++);
     }
     proxy.poll(50, now++);
@@ -403,7 +403,7 @@ TEST(nadia_proxy, silent_core_is_detected_and_reconnect_requests_state_again)
 
     auto const first_get = controlplane_devices::nadia_get(proxy.ns().patterns.front().addresses);
     auto const first_get_line = first_get.substr(0, first_get.size() - 1);
-    for (int i = 0; i < 100 && fake.command_count(first_get_line) == 0; ++i) {
+    for (int i = 0; (i < 100) && (fake.command_count(first_get_line) == 0); ++i) {
         proxy.poll(20, now);
     }
     EXPECT_EQ(fake.command_count(first_get_line), 1u);
@@ -421,7 +421,7 @@ TEST(nadia_proxy, silent_core_is_detected_and_reconnect_requests_state_again)
     EXPECT_TRUE(proxy.client().error().find("no reply to liveness ping") != std::string::npos);
 
     EXPECT_TRUE(proxy.connect_southbound());
-    for (int i = 0; i < 100 && fake.command_count(first_get_line) < 2; ++i) {
+    for (int i = 0; (i < 100) && (fake.command_count(first_get_line) < 2); ++i) {
         proxy.poll(20, now);
     }
     EXPECT_EQ(fake.command_count(first_get_line), 2u);
@@ -436,7 +436,7 @@ TEST(nadia_proxy, silent_core_is_detected_and_reconnect_requests_state_again)
     auto const reports_before = proxy.mirror().value_report_count();
     fake.push("Got (liveness): System Level = +0.0dB");
     int got = 0;
-    for (int i = 0; i < 50 && got == 0; ++i) {
+    for (int i = 0; (i < 50) && (got == 0); ++i) {
         got = proxy.poll(20, now);
     }
     EXPECT_EQ(got, 1);

@@ -92,7 +92,7 @@ void each_word(std::string_view text, Visit&& visit)
             continue;
         }
         auto end = at;
-        while (end < text.size() && !std::isspace(static_cast<unsigned char>(text[end]))) {
+        while ((end < text.size()) && (!std::isspace(static_cast<unsigned char>(text[end])))) {
             ++end;
         }
         visit(text.substr(at, end - at));
@@ -150,7 +150,7 @@ std::string nadia_name_key(std::string_view friendly_or_path)
     std::string out;
     out.reserve(friendly_or_path.size());
     for (char c : friendly_or_path) {
-        if (c == '/' || std::isspace(static_cast<unsigned char>(c))) {
+        if ((c == '/') || std::isspace(static_cast<unsigned char>(c))) {
             continue;
         }
         out.push_back(char(std::tolower(static_cast<unsigned char>(c))));
@@ -196,7 +196,7 @@ std::string nadia_unsubscribe_all()
 }
 
 NadiaParsedLine parse_nadia_line(std::string_view line)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     NadiaParsedLine out;
     if (line.empty()) {
         return out;
@@ -207,10 +207,10 @@ NadiaParsedLine parse_nadia_line(std::string_view line)
         return out;
     }
     auto rest = line.substr(GOT.size());
-    if (!rest.empty() && rest.front() == ' ') {
+    if ((!rest.empty()) && (rest.front() == ' ')) {
         rest.remove_prefix(1);
     }
-    if (!rest.empty() && rest.front() == '(') {
+    if ((!rest.empty()) && (rest.front() == '(')) {
         auto close = rest.find(')');
         if (close == std::string_view::npos) {
             out.kind = NadiaLineKind::other;
@@ -219,12 +219,12 @@ NadiaParsedLine parse_nadia_line(std::string_view line)
         out.tag = rest.substr(1, close - 1);
         rest.remove_prefix(close + 1);
     }
-    if (rest.empty() || rest.front() != ':') {
+    if (rest.empty() || (rest.front() != ':')) {
         out.kind = NadiaLineKind::other;
         return out;
     }
     rest.remove_prefix(1);
-    if (!rest.empty() && rest.front() == ' ') {
+    if ((!rest.empty()) && (rest.front() == ' ')) {
         rest.remove_prefix(1);
     }
     // The name never contains '=', so the first " = " is the split; the
@@ -234,7 +234,7 @@ NadiaParsedLine parse_nadia_line(std::string_view line)
     std::string_view value;
     if (eq == std::string_view::npos) {
         // A trailing "Name =" with nothing after the space.
-        if (rest.size() >= 2 && rest.substr(rest.size() - 2) == " =") {
+        if ((rest.size() >= 2) && (rest.substr(rest.size() - 2) == " =")) {
             name = rest.substr(0, rest.size() - 2);
         } else {
             out.kind = NadiaLineKind::other;
@@ -244,13 +244,13 @@ NadiaParsedLine parse_nadia_line(std::string_view line)
         name = rest.substr(0, eq);
         value = rest.substr(eq + 3);
     }
-    while (!name.empty() && name.back() == ' ') {
+    while ((!name.empty()) && (name.back() == ' ')) {
         name.remove_suffix(1);
     }
     out.kind = NadiaLineKind::value;
     out.name = name;
     out.value = value;
-    out.unknown_address = name.empty() && value == "unset";
+    out.unknown_address = name.empty() && (value == "unset");
     return out;
 }
 

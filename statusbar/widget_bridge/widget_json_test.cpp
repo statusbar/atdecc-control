@@ -88,13 +88,13 @@ TEST(widget_json, scans_multiple_and_string_arrays)
     EXPECT_EQ(msg->array_values.size(), 3U);
     auto const* labels = msg->array_of("labels");
     EXPECT_TRUE(labels != nullptr);
-    EXPECT_TRUE(labels != nullptr && labels->strings.size() == 3 && labels->strings[1] == "LOW");
+    EXPECT_TRUE((labels != nullptr) && (labels->strings.size() == 3) && (labels->strings[1] == "LOW"));
     auto const* options = msg->array_of("options");
-    EXPECT_TRUE(options != nullptr && options->numbers.size() == 3 && options->strings.empty());
+    EXPECT_TRUE((options != nullptr) && (options->numbers.size() == 3) && options->strings.empty());
 
     auto const empty = json_scan(R"({"a":[],"b":[1]})");
     EXPECT_TRUE(empty.has_value());
-    EXPECT_TRUE(empty->array_of("a") != nullptr && empty->array_of("a")->numbers.empty());
+    EXPECT_TRUE((empty->array_of("a") != nullptr) && empty->array_of("a")->numbers.empty());
 }
 
 TEST(widget_json, rejects_what_the_subprotocol_forbids)

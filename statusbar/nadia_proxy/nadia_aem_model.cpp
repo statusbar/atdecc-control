@@ -313,7 +313,7 @@ class Generator
     std::uint16_t loc(std::string_view name)
     {
         auto const n = strings_.size();
-        assert(n / 7 < 0x1FFF);
+        assert((n / 7) < 0x1FFF);
         strings_.emplace_back(name);
         return std::uint16_t(((n / 7) << 3) | (n % 7));
     }
@@ -447,7 +447,7 @@ void Generator::add_strip(char const* family, char const* display, unsigned i, b
 }
 
 void Generator::add_strip_at(std::string const& F, std::string const& disp, bool dsp, bool ushaping, std::string_view family_token)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     auto const base = next_control_;
     auto p = [&](char const* leaf) { return F + leaf; };
     auto label = [&](std::string_view what) { return disp + " " + std::string(what); };
@@ -527,9 +527,9 @@ void Generator::add_strip_at(std::string const& F, std::string const& disp, bool
             }
         }
     }
-    if (family_token == "input" && ns_.shape.buses > 0) {
+    if ((family_token == "input") && (ns_.shape.buses > 0)) {
         add_crosspoints("input", "Input", unsigned(std::atoi(F.c_str() + F.rfind('/') + 1)), "bus", "Bus");
-    } else if (family_token == "bus" && ns_.shape.outputs > 0) {
+    } else if ((family_token == "bus") && (ns_.shape.outputs > 0)) {
         add_crosspoints("bus", "Bus", unsigned(std::atoi(F.c_str() + F.rfind('/') + 1)), "output", "Output");
     }
     blocks_.push_back({disp, base, std::uint16_t(next_control_ - base)});

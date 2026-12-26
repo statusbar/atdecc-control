@@ -50,7 +50,7 @@ DescriptorControl control_at(NadiaAemModel const& m, std::uint16_t index)
 {
     DescriptorControl c{};
     for (auto const& d : m.descriptors) {
-        if (d.descriptor_type == DESCRIPTOR_CONTROL && d.descriptor_index == index) {
+        if ((d.descriptor_type == DESCRIPTOR_CONTROL) && (d.descriptor_index == index)) {
             std::memcpy(&c, d.bytes.data(), std::min(d.bytes.size(), sizeof c));
             break;
         }
@@ -142,7 +142,7 @@ TEST(nadia_aem, value_formats_by_kind)
 
     // Input 1 Level is CONTROL[1]: the schema's dB range, 0.1 step, dB unit.
     for (auto const& d : m.descriptors) {
-        if (d.descriptor_type != DESCRIPTOR_CONTROL || d.descriptor_index != 1) {
+        if ((d.descriptor_type != DESCRIPTOR_CONTROL) || (d.descriptor_index != 1)) {
             continue;
         }
         LinearValueEntry<float> entry;
@@ -156,7 +156,7 @@ TEST(nadia_aem, value_formats_by_kind)
     // Delay: int64 ns, unit 10^-9 s.
     auto dref = m.binding.address_of(*ns_.resolve_path("/input/1/delay"));
     for (auto const& d : m.descriptors) {
-        if (d.descriptor_type != DESCRIPTOR_CONTROL || d.descriptor_index != dref.descriptor_index) {
+        if ((d.descriptor_type != DESCRIPTOR_CONTROL) || (d.descriptor_index != dref.descriptor_index)) {
             continue;
         }
         LinearValueEntry<std::int64_t> entry;

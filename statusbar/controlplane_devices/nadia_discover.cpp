@@ -13,7 +13,7 @@ namespace statusbar::controlplane_devices {
 bool parse_nadia_shape(std::string_view text, NadiaShape& shape)
 {
     std::size_t at = 0;
-    while (at < text.size()) {
+    while (at < text.size()) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         auto end = text.find(',', at);
         if (end == std::string_view::npos) {
             end = text.size();
@@ -36,7 +36,7 @@ bool parse_nadia_shape(std::string_view text, NadiaShape& shape)
             shape.listens = value;
         } else if (key == "vgroups") {
             shape.vgroups = value;
-        } else if (key == "bands" || key == "eq_bands") {
+        } else if ((key == "bands") || (key == "eq_bands")) {
             shape.eq_bands = value;
         } else if (key == "system") {
             shape.system = value != 0;
@@ -76,7 +76,7 @@ int probe_count(GalaxyClient& client, std::string const& family, std::string con
     int count = 0;
     client.drain(500, 30000, [&](std::string_view line) {
         auto parsed = parse_nadia_line(line);
-        if (parsed.kind == NadiaLineKind::value && !parsed.unknown_address && !parsed.value.empty()) {
+        if ((parsed.kind == NadiaLineKind::value) && (!parsed.unknown_address) && (!parsed.value.empty())) {
             ++count;
         }
     });
@@ -92,7 +92,7 @@ bool probe_single(GalaxyClient& client, std::string const& address)
     bool populated = false;
     client.drain(500, 30000, [&](std::string_view line) {
         auto parsed = parse_nadia_line(line);
-        if (parsed.kind == NadiaLineKind::value && !parsed.unknown_address && !parsed.value.empty()) {
+        if ((parsed.kind == NadiaLineKind::value) && (!parsed.unknown_address) && (!parsed.value.empty())) {
             populated = true;
         }
     });

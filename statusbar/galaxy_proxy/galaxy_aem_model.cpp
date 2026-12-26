@@ -144,7 +144,7 @@ class Generator
     std::uint16_t loc(std::string_view name)
     {
         auto const n = strings_.size();
-        assert(n / 7 < 0x1FFF);  // 13-bit STRINGS index
+        assert((n / 7) < 0x1FFF);  // 13-bit STRINGS index
         strings_.emplace_back(name);
         return std::uint16_t(((n / 7) << 3) | (n % 7));
     }
@@ -210,9 +210,9 @@ class Generator
         std::uint8_t def,
         std::string const& path,
         bool read_only = false)
-    {
+    {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         auto c = control_header(name, type, CONTROL_LINEAR_UINT8, read_only, 1);
-        if (auto const live = live_range(path); live && live->min >= 0 && live->max <= 255) {
+        if (auto const live = live_range(path); live && (live->min >= 0) && (live->max <= 255)) {
             min = std::uint8_t(live->min);
             max = std::uint8_t(live->max);
             step = std::uint8_t(live->step > 0 ? live->step : 1);
@@ -966,8 +966,8 @@ SignalSource galaxy_input_mode_source(std::uint16_t mode)
 
 std::optional<std::uint16_t> galaxy_input_mode_of(SignalSource const& source)
 {
-    if (source.signal_type.get() != GALAXY_MODE_SIGNAL_TYPE || source.signal_output.get() != 0 ||
-        source.signal_index.get() >= GALAXY_INPUT_MODE_COUNT) {
+    if ((source.signal_type.get() != GALAXY_MODE_SIGNAL_TYPE) || (source.signal_output.get() != 0) ||
+        (source.signal_index.get() >= GALAXY_INPUT_MODE_COUNT)) {
         return std::nullopt;
     }
     return source.signal_index.get();

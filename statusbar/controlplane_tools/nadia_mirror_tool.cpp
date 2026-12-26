@@ -135,7 +135,7 @@ int watch(GalaxyClient& client, NadiaMirror& mirror)
 }  // namespace
 
 int main(int argc, char** argv)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     if (argc < 2) {
         return usage();
     }
@@ -151,7 +151,7 @@ int main(int argc, char** argv)
     for (int i = 2; i < argc; ++i) {
         std::string arg = argv[i];
         auto next = [&]() -> char const* {
-            if (i + 1 >= argc) {
+            if ((i + 1) >= argc) {
                 exit(usage());
             }
             return argv[++i];
@@ -168,7 +168,7 @@ int main(int argc, char** argv)
             do_discover = true;
         } else if (arg == "--watch") {
             mode = "watch";
-        } else if (arg == "--get" || arg == "--raw") {
+        } else if ((arg == "--get") || (arg == "--raw")) {
             mode = arg.substr(2);
             pattern = next();
         } else if (arg == "--set") {
@@ -186,7 +186,7 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    if (mode == "dump" || mode == "watch") {
+    if ((mode == "dump") || (mode == "watch")) {
         if (do_discover) {
             shape = discover_nadia_shape(client, max, stderr);
         }

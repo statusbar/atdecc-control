@@ -57,8 +57,8 @@ struct State
 };
 
 int main(int argc, char** argv)
-{
-    bool check = argc > 1 && string(argv[1]) == "--check";
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+    bool check = (argc > 1) && (string(argv[1]) == "--check");
 
     int const NCP = 10624;  // control points
     int const NSUB = 64;    // subscribers

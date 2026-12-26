@@ -64,7 +64,7 @@ int usage()
 bool is_scalar_point(GalaxyNamespace const& ns, ControlPointId h)
 {
     auto const& def = ns.defaults[h];
-    if (def == "true" || def == "false") {
+    if ((def == "true") || (def == "false")) {
         return true;
     }
     if (def.empty()) {
@@ -72,11 +72,11 @@ bool is_scalar_point(GalaxyNamespace const& ns, ControlPointId h)
     }
     char* end = nullptr;
     (void)std::strtod(def.c_str(), &end);
-    return end == def.c_str() + def.size();
+    return end == (def.c_str() + def.size());
 }
 
 Selector select_patterns(GalaxyNamespace const& ns, std::vector<std::string> const& patterns)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     Selector out(ns.size());
     if (patterns.empty()) {
         out.set_all();
@@ -87,7 +87,7 @@ Selector select_patterns(GalaxyNamespace const& ns, std::vector<std::string> con
     // Writable scalars only.
     Selector scalars(ns.size());
     for (ControlPointId h = 0; h < ns.size(); ++h) {
-        if (is_scalar_point(ns, h) && !ns.model->read_only(h)) {
+        if (is_scalar_point(ns, h) && (!ns.model->read_only(h))) {
             scalars.set(h);
         }
     }
@@ -117,7 +117,7 @@ bool write_text_file(std::string const& path, std::string const& text)
         return false;
     }
     auto n = fwrite(text.data(), 1, text.size(), f);
-    return fclose(f) == 0 && n == text.size();
+    return (fclose(f) == 0) && (n == text.size());
 }
 
 /// Populates the mirror from the live device (pattern gets, drain).
@@ -136,7 +136,7 @@ bool dump_live(GalaxyClient& client, GalaxyMirror& mirror)
 std::string format_for_device(GalaxyNamespace const& ns, ControlPointId h, double value)
 {
     auto const& def = ns.defaults[h];
-    if (def == "true" || def == "false") {
+    if ((def == "true") || (def == "false")) {
         return value != 0.0 ? "true" : "false";
     }
     char buf[48];
@@ -147,7 +147,7 @@ std::string format_for_device(GalaxyNamespace const& ns, ControlPointId h, doubl
 }  // namespace
 
 int main(int argc, char** argv)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     if (argc < 3) {
         return usage();
     }
@@ -156,7 +156,7 @@ int main(int argc, char** argv)
     std::string host;
     std::vector<std::string> patterns;
     for (int i = 3; i < argc; ++i) {
-        if (std::string(argv[i]) == "--host" && i + 1 < argc) {
+        if ((std::string(argv[i]) == "--host") && ((i + 1) < argc)) {
             host = argv[++i];
         } else {
             patterns.emplace_back(argv[i]);
@@ -187,7 +187,7 @@ int main(int argc, char** argv)
     }
 
     std::string text;
-    if (mode != "--capture" && !read_text_file(scene_path, text)) {
+    if ((mode != "--capture") && (!read_text_file(scene_path, text))) {
         fprintf(stderr, "cannot read %s\n", scene_path.c_str());
         return 1;
     }

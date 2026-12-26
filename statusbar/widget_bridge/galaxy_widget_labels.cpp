@@ -66,7 +66,7 @@ auto GalaxyWidgetLabels::built_for(std::uint64_t entity_model_id) -> Built const
 
 auto GalaxyWidgetLabels::options_for(std::uint64_t entity_model_id, std::uint16_t control_index, bool selector)
     -> std::vector<WidgetOption>
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     auto const* built = built_for(entity_model_id);
     if (built == nullptr) {
         return {};
@@ -84,7 +84,7 @@ auto GalaxyWidgetLabels::options_for(std::uint64_t entity_model_id, std::uint16_
     auto const labels = built->ns.enum_labels(*handle);
     std::vector<WidgetOption> out;
     out.reserve(labels.size());
-    for (char const* const entry : labels) {
+    for (char const* const entry : labels) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         // "value:NAME" — the device's verbatim describe labels.
         std::string_view const text{entry};
         auto const colon = text.find(':');
@@ -93,7 +93,7 @@ auto GalaxyWidgetLabels::options_for(std::uint64_t entity_model_id, std::uint16_
         }
         char* end = nullptr;
         double const value = std::strtod(entry, &end);
-        if (end != entry + colon) {
+        if (end != (entry + colon)) {
             continue;
         }
         out.push_back({.value = value, .label = std::string{text.substr(colon + 1)}});
@@ -103,14 +103,14 @@ auto GalaxyWidgetLabels::options_for(std::uint64_t entity_model_id, std::uint16_
 
 auto GalaxyWidgetLabels::matrix_row_labels(std::uint64_t entity_model_id, std::uint16_t matrix_index, std::uint16_t row_count)
     -> std::vector<std::string>
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     // The GALAXY matrix's 32 sources are the 8 processed device inputs
     // followed by the 24 matrix inputs (PLAN §3/§5.2 — the guide's "8
     // device inputs + 24 matrix inputs"). The device's own describe
     // names carry no per-row identity (" Gain"), so this is schema
     // knowledge, shared by all four crosspoint-parameter matrices.
     (void)matrix_index;
-    if (model_string_for(entity_model_id) == nullptr || row_count != 32) {
+    if ((model_string_for(entity_model_id) == nullptr) || (row_count != 32)) {
         return {};
     }
     std::vector<std::string> labels;

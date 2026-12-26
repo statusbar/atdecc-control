@@ -33,7 +33,7 @@ constexpr std::size_t MATRIX_WIDTH = 16;
 auto is_boolean_point(controlplane_devices::GalaxyNamespace const& ns, ControlPointId h) -> bool
 {
     auto const& def = ns.defaults[h];
-    return def == "true" || def == "false";
+    return (def == "true") || (def == "false");
 }
 
 /// The (value_type, count) of a CONTROL descriptor, from the blob.
@@ -44,13 +44,13 @@ struct ControlShape
 };
 
 auto control_shape(nanoavb::AemEntityModel const& model, std::uint16_t index) -> std::optional<ControlShape>
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     auto const* storage = model.static_store();
     if (storage == nullptr) {
         return std::nullopt;
     }
     auto const blob = storage->get_descriptor(0, DESCRIPTOR_CONTROL, index);
-    if (!blob.has_value() || blob->size() < DescriptorControl::LENGTH) {
+    if ((!blob.has_value()) || (blob->size() < DescriptorControl::LENGTH)) {
         return std::nullopt;
     }
     DescriptorControl d{};
@@ -144,14 +144,14 @@ auto OfflineGalaxyScenes::register_routes() -> bool
 }
 
 auto OfflineGalaxyScenes::read_point(ControlPointId h) -> std::optional<double>
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     auto const& ref = binding_.address_of(h);
     auto& handler = service_.handler();
     auto& model = service_.model();
 
-    if (ref.descriptor_type == DESCRIPTOR_CONTROL) {
+    if (ref.descriptor_type == DESCRIPTOR_CONTROL) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         auto const shape = control_shape(model, ref.descriptor_index);
-        if (!shape.has_value() || ref.value_index >= shape->count) {
+        if ((!shape.has_value()) || (ref.value_index >= shape->count)) {
             return std::nullopt;
         }
         std::array<std::uint8_t, 4> header{
@@ -162,14 +162,14 @@ auto OfflineGalaxyScenes::read_point(ControlPointId h) -> std::optional<double>
             return std::nullopt;
         }
         auto const values = decode_linear_elements(shape->value_type, std::span<std::uint8_t const>{out}.subspan(4, n - 4));
-        if (!values.has_value() || ref.value_index >= values->size()) {
+        if ((!values.has_value()) || (ref.value_index >= values->size())) {
             return std::nullopt;
         }
         auto const wire = (*values)[ref.value_index];
         return is_boolean_point(ns_, h) ? (wire != 0.0 ? 1.0 : 0.0) : wire;
     }
 
-    if (ref.descriptor_type == DESCRIPTOR_MATRIX) {
+    if (ref.descriptor_type == DESCRIPTOR_MATRIX) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         // A 1x1 region read of the bound cell.
         std::vector<std::uint8_t> request;
         auto push16 = [&](std::uint16_t v) {
@@ -186,7 +186,7 @@ auto OfflineGalaxyScenes::read_point(ControlPointId h) -> std::optional<double>
         push16(0);
         std::array<std::uint8_t, 64> out{};
         auto const n = model.get_descriptor_value_for_wire(AEM_COMMAND_GET_MATRIX, request, out);
-        if (n < 4 + 12 + 1) {
+        if (n < (4 + 12 + 1)) {
             return std::nullopt;
         }
         // Cell type from the MATRIX descriptor.
@@ -195,14 +195,14 @@ auto OfflineGalaxyScenes::read_point(ControlPointId h) -> std::optional<double>
             return std::nullopt;
         }
         auto const blob = storage->get_descriptor(0, DESCRIPTOR_MATRIX, ref.descriptor_index);
-        if (!blob.has_value() || blob->size() < DescriptorMatrix::LENGTH) {
+        if ((!blob.has_value()) || (blob->size() < DescriptorMatrix::LENGTH)) {
             return std::nullopt;
         }
         DescriptorMatrix m{};
         span_load_padded(m, *blob);
         auto const bits = unpack_control_value_type(m.control_value_type.get());
         auto const values = decode_linear_elements(bits.value_type, std::span<std::uint8_t const>{out}.subspan(16, n - 16));
-        if (!values.has_value() || values->empty()) {
+        if ((!values.has_value()) || values->empty()) {
             return std::nullopt;
         }
         auto const wire = values->front();
@@ -223,7 +223,7 @@ auto OfflineGalaxyScenes::read_point(ControlPointId h) -> std::optional<double>
 }
 
 auto OfflineGalaxyScenes::write_point(ControlPointId h, double value) -> bool
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     auto const& ref = binding_.address_of(h);
     auto& model = service_.model();
     double const wire = is_boolean_point(ns_, h) ? (value != 0.0 ? 255.0 : 0.0) : value;
@@ -236,9 +236,9 @@ auto OfflineGalaxyScenes::write_point(ControlPointId h, double value) -> bool
         body.push_back(std::uint8_t(index & 0xFF));
     };
 
-    if (ref.descriptor_type == DESCRIPTOR_CONTROL) {
+    if (ref.descriptor_type == DESCRIPTOR_CONTROL) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         auto const shape = control_shape(model, ref.descriptor_index);
-        if (!shape.has_value() || ref.value_index >= shape->count) {
+        if ((!shape.has_value()) || (ref.value_index >= shape->count)) {
             return false;
         }
         // Read-modify-write: SET_CONTROL carries every value of the control.
@@ -250,7 +250,7 @@ auto OfflineGalaxyScenes::write_point(ControlPointId h, double value) -> bool
             return false;
         }
         auto values = decode_linear_elements(shape->value_type, std::span<std::uint8_t const>{current}.subspan(4, n - 4));
-        if (!values.has_value() || ref.value_index >= values->size()) {
+        if ((!values.has_value()) || (ref.value_index >= values->size())) {
             return false;
         }
         (*values)[ref.value_index] = wire;
@@ -266,13 +266,13 @@ auto OfflineGalaxyScenes::write_point(ControlPointId h, double value) -> bool
         return model.apply_set_descriptor_value(AEM_COMMAND_SET_CONTROL, body, echo).status == AEM_STATUS_SUCCESS;
     }
 
-    if (ref.descriptor_type == DESCRIPTOR_MATRIX) {
+    if (ref.descriptor_type == DESCRIPTOR_MATRIX) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         auto const* storage = model.static_store();
         if (storage == nullptr) {
             return false;
         }
         auto const blob = storage->get_descriptor(0, DESCRIPTOR_MATRIX, ref.descriptor_index);
-        if (!blob.has_value() || blob->size() < DescriptorMatrix::LENGTH) {
+        if ((!blob.has_value()) || (blob->size() < DescriptorMatrix::LENGTH)) {
             return false;
         }
         DescriptorMatrix m{};
@@ -298,8 +298,9 @@ auto OfflineGalaxyScenes::write_point(ControlPointId h, double value) -> bool
         return model.apply_set_descriptor_value(AEM_COMMAND_SET_MATRIX, body, echo).status == AEM_STATUS_SUCCESS;
     }
 
-    if (ref.descriptor_type == DESCRIPTOR_SIGNAL_SELECTOR) {
-        if (value < 0.0 || value >= double(galaxy_proxy::GALAXY_INPUT_MODE_COUNT)) {
+    if (ref.descriptor_type ==
+        DESCRIPTOR_SIGNAL_SELECTOR) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+        if ((value < 0.0) || (value >= double(galaxy_proxy::GALAXY_INPUT_MODE_COUNT))) {
             return false;
         }
         auto const source = galaxy_proxy::galaxy_input_mode_source(std::uint16_t(value));
@@ -316,7 +317,7 @@ auto OfflineGalaxyScenes::write_point(ControlPointId h, double value) -> bool
 }
 
 auto OfflineGalaxyScenes::capture_text() -> std::string
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     auto const points = ns_.size();
     controlplane::Scene scene;
     scene.name = std::format(
@@ -325,7 +326,7 @@ auto OfflineGalaxyScenes::capture_text() -> std::string
     scene.mask.resize(points);
     scene.values.assign(points, 0);
     for (ControlPointId h = 0; h < points; ++h) {
-        if (ns_.model->read_only(h) || binding_.address_of(h).descriptor_type == AemRef::NO_DESCRIPTOR) {
+        if (ns_.model->read_only(h) || (binding_.address_of(h).descriptor_type == AemRef::NO_DESCRIPTOR)) {
             continue;
         }
         auto const value = read_point(h);

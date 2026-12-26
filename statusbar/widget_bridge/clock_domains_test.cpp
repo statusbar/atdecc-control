@@ -78,8 +78,8 @@ TEST(clock_domains, a_domain_has_the_sources_it_lists_in_its_order)
     EXPECT_TRUE(domains[0].name == "domain 0");
     EXPECT_EQ(domains[0].current, 2U);
     EXPECT_EQ(domains[0].sources.size(), 2U);
-    EXPECT_TRUE(domains[0].sources[0].index == 2 && domains[0].sources[0].name == "source 2");
-    EXPECT_TRUE(domains[0].sources[1].index == 0 && domains[0].sources[1].name == "source 0");
+    EXPECT_TRUE((domains[0].sources[0].index == 2) && (domains[0].sources[0].name == "source 2"));
+    EXPECT_TRUE((domains[0].sources[1].index == 0) && (domains[0].sources[1].name == "source 0"));
 }
 
 // Devices leave the names blank: a source is then called by its type and the
@@ -131,13 +131,13 @@ TEST(clock_domains, domains_come_by_index_and_a_cut_off_descriptor_is_no_domain)
     std::vector<RawDescriptor> const raws{domain_descriptor(1, 0, {0}), cut, domain_descriptor(0, 0, {0})};
     auto const domains = clock_domains_of(raws);
     EXPECT_EQ(domains.size(), 2U);
-    EXPECT_TRUE(domains[0].index == 0 && domains[1].index == 1);
+    EXPECT_TRUE((domains[0].index == 0) && (domains[1].index == 1));
 }
 
 TEST(clock_domains, a_response_is_read_only_when_it_is_whole_and_of_a_clock_domain)
 {
     auto const good = parse_clock_source(payload(DESCRIPTOR_CLOCK_DOMAIN, 3, 7));
-    EXPECT_TRUE(good.has_value() && good->domain == 3 && good->source == 7);
+    EXPECT_TRUE(good.has_value() && (good->domain == 3) && (good->source == 7));
     EXPECT_FALSE(parse_clock_source(payload(DESCRIPTOR_CONTROL, 3, 7)).has_value());
     auto cut = payload(DESCRIPTOR_CLOCK_DOMAIN, 3, 7);
     cut.pop_back();
@@ -155,11 +155,11 @@ TEST(clock_domains, the_message_carries_the_sources_and_the_one_in_force)
     }
     EXPECT_TRUE(msg->string_of("op") == "clock");
     EXPECT_TRUE(msg->hex64_of("entity") == 0x0102030405060708ULL);
-    EXPECT_TRUE(msg->number_of("domain") == 1.0 && msg->number_of("source") == 2.0);
+    EXPECT_TRUE((msg->number_of("domain") == 1.0) && (msg->number_of("source") == 2.0));
     auto const* const ids = msg->array_of("source_ids");
     auto const* const names = msg->array_of("source_names");
-    EXPECT_TRUE(ids != nullptr && ids->numbers == (std::vector<double>{4.0, 2.0}));
-    EXPECT_TRUE(names != nullptr && names->strings == (std::vector<std::string>{"Local \"A\"", "Input"}));
+    EXPECT_TRUE((ids != nullptr) && (ids->numbers == (std::vector<double>{4.0, 2.0})));
+    EXPECT_TRUE((names != nullptr) && (names->strings == (std::vector<std::string>{"Local \"A\"", "Input"})));
 }
 
 TEST_MAIN(statusbar_widget_bridge, clock_domains_test)

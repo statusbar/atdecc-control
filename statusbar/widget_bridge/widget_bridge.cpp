@@ -35,11 +35,11 @@ auto ipv6_socket_takes_ipv4() -> bool
     int const fd = ::socket(AF_INET6, SOCK_STREAM, 0);
     int v6only = 1;
     socklen_t len = sizeof(v6only);
-    bool const asked = fd >= 0 && ::getsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, &len) == 0;
+    bool const asked = (fd >= 0) && (::getsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, &len) == 0);
     if (fd >= 0) {
         ::close(fd);
     }
-    return asked && v6only == 0;
+    return asked && (v6only == 0);
 }
 
 }  // namespace
@@ -52,7 +52,7 @@ auto all_interfaces_address(std::uint16_t const port) -> net::SocketAddress
 auto EntityWidgets::find(std::uint16_t control_index) -> WidgetSpec*
 {
     for (auto& w : widgets) {
-        if (!w.is_selector && !w.is_matrix && w.control_index == control_index) {
+        if ((!w.is_selector) && (!w.is_matrix) && (w.control_index == control_index)) {
             return &w;
         }
     }
@@ -62,7 +62,7 @@ auto EntityWidgets::find(std::uint16_t control_index) -> WidgetSpec*
 auto EntityWidgets::find_selector(std::uint16_t selector_index) -> WidgetSpec*
 {
     for (auto& w : widgets) {
-        if (w.is_selector && w.control_index == selector_index) {
+        if (w.is_selector && (w.control_index == selector_index)) {
             return &w;
         }
     }
@@ -72,7 +72,7 @@ auto EntityWidgets::find_selector(std::uint16_t selector_index) -> WidgetSpec*
 auto EntityWidgets::find_matrix(std::uint16_t matrix_index) -> WidgetSpec*
 {
     for (auto& w : widgets) {
-        if (w.is_matrix && w.control_index == matrix_index) {
+        if (w.is_matrix && (w.control_index == matrix_index)) {
             return &w;
         }
     }
@@ -170,7 +170,7 @@ auto WidgetBridge::connection_request(std::size_t slot, JsonMessage const& msg) 
 {
     auto const listener = msg.hex64_of("listener");
     auto const listener_uid = msg.number_of("l_uid");
-    if (!listener.has_value() || !listener_uid.has_value()) {
+    if ((!listener.has_value()) || (!listener_uid.has_value())) {
         return std::nullopt;
     }
     return ConnectionRequest{
@@ -184,7 +184,7 @@ auto WidgetBridge::connection_request(std::size_t slot, JsonMessage const& msg) 
 auto WidgetBridge::handle_connection_op(std::size_t slot, JsonMessage const& msg) -> bool
 {
     auto const op = msg.string_of("op").value_or("");
-    if (op != "connect" && op != "disconnect") {
+    if ((op != "connect") && (op != "disconnect")) {
         return false;
     }
     auto const request = connection_request(slot, msg);
@@ -226,7 +226,7 @@ void WidgetBridge::start_control_sweep(EntityWidgets& entity)
             continue;  // selectors and matrices have their own reads
         }
         auto const kind = w.projection.kind;
-        if (kind == WidgetKind::text || kind == WidgetKind::opaque) {
+        if ((kind == WidgetKind::text) || (kind == WidgetKind::opaque)) {
             continue;  // no value decoder for these in v1
         }
         entity.sweep_queue.push_back(w.control_index);
@@ -235,8 +235,8 @@ void WidgetBridge::start_control_sweep(EntityWidgets& entity)
 
 void WidgetBridge::pump_control_sweeps(std::int64_t now_ns)
 {
-    for (auto& [entity_id, entity] : entities_) {
-        if (entity.sweep_in_flight >= 0 || entity.sweep_queue.empty()) {
+    for (auto& [entity_id, entity] : entities_) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+        if ((entity.sweep_in_flight >= 0) || entity.sweep_queue.empty()) {
             continue;
         }
         entity.sweep_in_flight = entity.sweep_queue.front();
@@ -259,14 +259,14 @@ void WidgetBridge::handle_event(ControllerEvent const& event, std::int64_t now_n
 void WidgetBridge::follow_control_knowledge(ControllerEvent const& event, std::int64_t const now_ns)
 {
     if (auto const* completed = std::get_if<CommandCompletedEvent>(&event)) {
-        if (completed->command_type == AEM_COMMAND_READ_DESCRIPTOR && completed->ok()) {
+        if ((completed->command_type == AEM_COMMAND_READ_DESCRIPTOR) && completed->ok()) {
             handle_control_descriptor_response(completed->entity_id, completed->response);
         }
     }
     if (auto const* unsolicited = std::get_if<UnsolicitedEvent>(&event)) {
         bool const of_a_control =
-            unsolicited->command_type == AEM_COMMAND_SET_CONTROL || unsolicited->command_type == AEM_COMMAND_GET_CONTROL;
-        if (of_a_control && unsolicited->aem_status == AEM_STATUS_SUCCESS) {
+            (unsolicited->command_type == AEM_COMMAND_SET_CONTROL) || (unsolicited->command_type == AEM_COMMAND_GET_CONTROL);
+        if (of_a_control && (unsolicited->aem_status == AEM_STATUS_SUCCESS)) {
             reread_unknown_control(unsolicited->entity_id, unsolicited->response, now_ns);
         }
     }
@@ -274,7 +274,8 @@ void WidgetBridge::follow_control_knowledge(ControllerEvent const& event, std::i
 
 void WidgetBridge::route_event(ControllerEvent const& event, std::int64_t now_ns)
 {
-    if (auto const* completed = std::get_if<CommandCompletedEvent>(&event)) {
+    if (auto const* completed =
+            std::get_if<CommandCompletedEvent>(&event)) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         if (completed->command_type == AEM_COMMAND_GET_AVB_INFO) {
             if (completed->ok()) {
                 handle_avb_info_response(completed->entity_id, completed->response);
@@ -287,21 +288,21 @@ void WidgetBridge::route_event(ControllerEvent const& event, std::int64_t now_ns
             }
             return;
         }
-        if (completed->command_type == AEM_COMMAND_GET_SIGNAL_SELECTOR ||
-            completed->command_type == AEM_COMMAND_SET_SIGNAL_SELECTOR) {
+        if ((completed->command_type == AEM_COMMAND_GET_SIGNAL_SELECTOR) ||
+            (completed->command_type == AEM_COMMAND_SET_SIGNAL_SELECTOR)) {
             if (completed->ok()) {
                 handle_selector_response(completed->entity_id, completed->response);
             }
             return;
         }
-        if (completed->command_type == AEM_COMMAND_GET_MATRIX || completed->command_type == AEM_COMMAND_SET_MATRIX) {
+        if ((completed->command_type == AEM_COMMAND_GET_MATRIX) || (completed->command_type == AEM_COMMAND_SET_MATRIX)) {
             if (completed->ok()) {
                 handle_matrix_response(
                     completed->entity_id, completed->response, completed->command_type == AEM_COMMAND_GET_MATRIX);
             }
             return;
         }
-        if (completed->command_type == AEM_COMMAND_REGISTER_UNSOLICITED_NOTIFICATION && completed->ok()) {
+        if ((completed->command_type == AEM_COMMAND_REGISTER_UNSOLICITED_NOTIFICATION) && completed->ok()) {
             // Registration confirmed: every later change arrives as an
             // unsolicited push, so grids re-read NOW form a consistent
             // snapshot. (The build-time load can race a freshly started
@@ -329,11 +330,11 @@ void WidgetBridge::route_event(ControllerEvent const& event, std::int64_t now_ns
             }
             return;
         }
-        if (completed->command_type == AEM_COMMAND_SET_NAME && completed->ok()) {
+        if ((completed->command_type == AEM_COMMAND_SET_NAME) && completed->ok()) {
             handle_name_response(completed->entity_id, completed->response);
             return;
         }
-        if (completed->command_type != AEM_COMMAND_GET_CONTROL && completed->command_type != AEM_COMMAND_SET_CONTROL) {
+        if ((completed->command_type != AEM_COMMAND_GET_CONTROL) && (completed->command_type != AEM_COMMAND_SET_CONTROL)) {
             return;
         }
         if (completed->command_type == AEM_COMMAND_GET_CONTROL) {
@@ -341,9 +342,9 @@ void WidgetBridge::route_event(ControllerEvent const& event, std::int64_t now_ns
             // in the payload header; a failure names nothing, so with one
             // in flight the awaited index is retried (bounded) or dropped.
             auto const entity_it = entities_.find(completed->entity_id);
-            if (entity_it != entities_.end() && entity_it->second.sweep_in_flight >= 0) {
+            if ((entity_it != entities_.end()) && (entity_it->second.sweep_in_flight >= 0)) {
                 auto& entity = entity_it->second;
-                if (completed->ok() && completed->response.size() >= AemControlPayloadHeader::LENGTH) {
+                if (completed->ok() && (completed->response.size() >= AemControlPayloadHeader::LENGTH)) {
                     AemControlPayloadHeader hdr{};
                     span_load(hdr, make_const_span(completed->response).first(AemControlPayloadHeader::LENGTH));
                     if (hdr.descriptor_index.get() == std::uint16_t(entity.sweep_in_flight)) {
@@ -389,33 +390,34 @@ void WidgetBridge::route_event(ControllerEvent const& event, std::int64_t now_ns
         }
         return;
     }
-    if (auto const* unsolicited = std::get_if<UnsolicitedEvent>(&event)) {
+    if (auto const* unsolicited =
+            std::get_if<UnsolicitedEvent>(&event)) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         // A control's value changed at the entity. IEEE 1722.1-2021 7.5.2: the notification is a
         // SET_CONTROL response, and "If the object, such as a CONTROL, is read only then the GET version
         // of the response is sent": a reading the entity measures comes as GET_CONTROL. The two carry
         // the control and its values alike.
         bool const control_changed =
-            unsolicited->command_type == AEM_COMMAND_SET_CONTROL || unsolicited->command_type == AEM_COMMAND_GET_CONTROL;
-        if (control_changed && unsolicited->aem_status == AEM_STATUS_SUCCESS) {
+            (unsolicited->command_type == AEM_COMMAND_SET_CONTROL) || (unsolicited->command_type == AEM_COMMAND_GET_CONTROL);
+        if (control_changed && (unsolicited->aem_status == AEM_STATUS_SUCCESS)) {
             handle_control_response(
                 unsolicited->entity_id, unsolicited->aem_status, unsolicited->response, ValueSource::unsolicited);
         }
-        if (unsolicited->command_type == AEM_COMMAND_SET_SIGNAL_SELECTOR && unsolicited->aem_status == AEM_STATUS_SUCCESS) {
+        if ((unsolicited->command_type == AEM_COMMAND_SET_SIGNAL_SELECTOR) && (unsolicited->aem_status == AEM_STATUS_SUCCESS)) {
             handle_selector_response(unsolicited->entity_id, unsolicited->response);
         }
-        if (unsolicited->command_type == AEM_COMMAND_SET_MATRIX && unsolicited->aem_status == AEM_STATUS_SUCCESS) {
+        if ((unsolicited->command_type == AEM_COMMAND_SET_MATRIX) && (unsolicited->aem_status == AEM_STATUS_SUCCESS)) {
             handle_matrix_response(unsolicited->entity_id, unsolicited->response, false);
         }
-        if (unsolicited->command_type == AEM_COMMAND_SET_NAME && unsolicited->aem_status == AEM_STATUS_SUCCESS) {
+        if ((unsolicited->command_type == AEM_COMMAND_SET_NAME) && (unsolicited->aem_status == AEM_STATUS_SUCCESS)) {
             handle_name_response(unsolicited->entity_id, unsolicited->response);
         }
-        if (unsolicited->command_type == AEM_COMMAND_GET_AVB_INFO && unsolicited->aem_status == AEM_STATUS_SUCCESS) {
+        if ((unsolicited->command_type == AEM_COMMAND_GET_AVB_INFO) && (unsolicited->aem_status == AEM_STATUS_SUCCESS)) {
             handle_avb_info_response(unsolicited->entity_id, unsolicited->response);
             // An entity that pushes its AVB info may have changed the
             // descriptor's gPTP fields with it (the proxies do, when their
             // mirror reads the device): re-read it.
             auto const entity_it = entities_.find(unsolicited->entity_id);
-            if (entity_it != entities_.end() && unsolicited->response.size() >= AemAvbInfoPayload::LENGTH) {
+            if ((entity_it != entities_.end()) && (unsolicited->response.size() >= AemAvbInfoPayload::LENGTH)) {
                 AemAvbInfoPayload p{};
                 span_load(p, make_const_span(unsolicited->response).first(AemAvbInfoPayload::LENGTH));
                 auto const index = p.descriptor_index.get();
@@ -432,7 +434,7 @@ void WidgetBridge::route_event(ControllerEvent const& event, std::int64_t now_ns
 
 void WidgetBridge::handle_control_response(
     Eui64 const& entity_id, std::uint8_t aem_status, std::span<std::uint8_t const> response, ValueSource source)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     (void)aem_status;
     if (response.size() < AemControlPayloadHeader::LENGTH) {
         return;
@@ -460,11 +462,11 @@ void WidgetBridge::handle_control_response(
     // and neither does the GET result a client asked for by name — a
     // refresh that answers with silence is indistinguishable from one
     // that was lost.
-    bool const requested = source == ValueSource::get_result && spec->refresh_pending;
+    bool const requested = (source == ValueSource::get_result) && spec->refresh_pending;
     if (source == ValueSource::get_result) {
         spec->refresh_pending = false;
     }
-    if (source != ValueSource::set_echo && !requested && spec->projection.current == *values) {
+    if ((source != ValueSource::set_echo) && (!requested) && (spec->projection.current == *values)) {
         return;
     }
     spec->projection.current = *values;
@@ -507,10 +509,10 @@ void WidgetBridge::reread_unknown_control(Eui64 const& entity_id, std::span<std:
 {
     auto const index = control_of(response);
     auto* const spec = index.has_value() ? widget_of_control(entity_id, *index) : nullptr;
-    if (spec == nullptr || !spec->projection.unknown) {
+    if ((spec == nullptr) || (!spec->projection.unknown)) {
         return;
     }
-    if (spec->descriptor_asked_ns.has_value() && now_ns - *spec->descriptor_asked_ns < UNKNOWN_REREAD_NS) {
+    if (spec->descriptor_asked_ns.has_value() && ((now_ns - *spec->descriptor_asked_ns) < UNKNOWN_REREAD_NS)) {
         return;
     }
     spec->descriptor_asked_ns = now_ns;
@@ -521,7 +523,7 @@ void WidgetBridge::handle_control_descriptor_response(Eui64 const& entity_id, st
 {
     // AemReadDescriptorResponsePayload header, then the descriptor, which
     // names its own type and index.
-    if (response.size() < AemReadDescriptorResponsePayload::LENGTH + DescriptorControl::LENGTH) {
+    if (response.size() < (AemReadDescriptorResponsePayload::LENGTH + DescriptorControl::LENGTH)) {
         return;
     }
     DescriptorControl d{};
@@ -529,7 +531,7 @@ void WidgetBridge::handle_control_descriptor_response(Eui64 const& entity_id, st
     auto* const spec =
         d.descriptor_type.get() == DESCRIPTOR_CONTROL ? widget_of_control(entity_id, d.descriptor_index.get()) : nullptr;
     bool const unknown = unpack_control_value_type(d.control_value_type.get()).unknown;
-    if (spec != nullptr && spec->projection.unknown != unknown) {
+    if ((spec != nullptr) && (spec->projection.unknown != unknown)) {
         // The bit alone: the values come by GET_CONTROL and its notifications,
         // and the rest of a descriptor does not change while an entity runs.
         spec->descriptor.control_value_type = d.control_value_type;
@@ -540,10 +542,10 @@ void WidgetBridge::handle_control_descriptor_response(Eui64 const& entity_id, st
 }
 
 void WidgetBridge::handle_selector_response(Eui64 const& entity_id, std::span<std::uint8_t const> response)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     // GET/SET_SIGNAL_SELECTOR responses and unsolicited notifications all
     // carry AemSignalSelectorPayload (reserved doublet may be absent).
-    if (response.size() < AemSignalSelectorPayload::LENGTH - 2) {
+    if (response.size() < (AemSignalSelectorPayload::LENGTH - 2)) {
         return;
     }
     AemSignalSelectorPayload payload{};
@@ -600,10 +602,10 @@ void WidgetBridge::request_matrix_chunk(Eui64 const& entity_id, WidgetSpec& spec
 }
 
 void WidgetBridge::handle_matrix_response(Eui64 const& entity_id, std::span<std::uint8_t const> response, bool from_get)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     // 4-byte descriptor header + 12-byte region header + values.
     constexpr std::size_t REGION_HEADER = 12;
-    if (response.size() < AemControlPayloadHeader::LENGTH + REGION_HEADER) {
+    if (response.size() < (AemControlPayloadHeader::LENGTH + REGION_HEADER)) {
         return;
     }
     AemControlPayloadHeader hdr{};
@@ -616,7 +618,7 @@ void WidgetBridge::handle_matrix_response(Eui64 const& entity_id, std::span<std:
         return;
     }
     auto* const spec = entity_it->second.find_matrix(hdr.descriptor_index.get());
-    if (spec == nullptr || spec->matrix_width == 0) {
+    if ((spec == nullptr) || (spec->matrix_width == 0)) {
         return;
     }
 
@@ -633,12 +635,12 @@ void WidgetBridge::handle_matrix_response(Eui64 const& entity_id, std::span<std:
     auto const count = std::uint16_t(rep_dir_count & 0x3FFFU);
 
     auto const values = decode_linear_elements(spec->matrix_value_type, region.subspan(REGION_HEADER));
-    if (!values.has_value() || values->empty() || width == 0 || height == 0 || column + width > spec->matrix_width ||
-        row + height > spec->matrix_height) {
+    if ((!values.has_value()) || values->empty() || (width == 0) || (height == 0) || ((column + width) > spec->matrix_width) ||
+        ((row + height) > spec->matrix_height)) {
         return;
     }
     auto& grid = spec->projection.current;
-    if (grid.size() != std::size_t(spec->matrix_width) * spec->matrix_height) {
+    if (grid.size() != (std::size_t(spec->matrix_width) * spec->matrix_height)) {
         grid.assign(std::size_t(spec->matrix_width) * spec->matrix_height, spec->projection.default_value);
     }
 
@@ -647,8 +649,9 @@ void WidgetBridge::handle_matrix_response(Eui64 const& entity_id, std::span<std:
     std::size_t const region_cells = std::size_t(width) * height;
     std::size_t const limit = (count == 0) ? region_cells : count;
     std::size_t value_at = 0;
-    for (std::size_t i = item_offset; i < region_cells; ++i) {
-        if (!rep && value_at >= values->size()) {
+    for (std::size_t i = item_offset; i < region_cells;
+         ++i) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+        if ((!rep) && (value_at >= values->size())) {
             break;
         }
         if (value_at >= limit) {
@@ -669,12 +672,12 @@ void WidgetBridge::handle_matrix_response(Eui64 const& entity_id, std::span<std:
 
     // Fan the region out as contiguous runs (full-width regions collapse
     // to one run; anything else goes row by row).
-    if (column == 0 && width == spec->matrix_width && direction == 0 && !rep && item_offset == 0) {
+    if ((column == 0) && (width == spec->matrix_width) && (direction == 0) && (!rep) && (item_offset == 0)) {
         auto const at = std::size_t(row) * spec->matrix_width;
         auto const n = std::min<std::size_t>(value_at, std::size_t(width) * height);
         broadcast(message_matrix_run(entity_id, *spec, at, std::span<double const>{grid.data() + at, n}));
     } else {
-        for (std::uint16_t r = row; r < row + height; ++r) {
+        for (std::uint16_t r = row; r < (row + height); ++r) {
             auto const at = (std::size_t(r) * spec->matrix_width) + column;
             broadcast_scoped(
                 entity_id, *spec, message_matrix_run(entity_id, *spec, at, std::span<double const>{grid.data() + at, width}));
@@ -682,7 +685,7 @@ void WidgetBridge::handle_matrix_response(Eui64 const& entity_id, std::span<std:
     }
 
     // A GET chunk advances the initial load cursor.
-    if (from_get && !spec->grid_loaded && row == spec->grid_next_row) {
+    if (from_get && (!spec->grid_loaded) && (row == spec->grid_next_row)) {
         spec->grid_next_row = std::uint16_t(row + height);
         request_matrix_chunk(entity_id, *spec, 0);
     }
@@ -695,7 +698,7 @@ void WidgetBridge::reconcile_entities(std::int64_t now_ns)
     std::set<Eui64> live;
     for (auto const& info : display) {
         live.insert(info.entity_id);
-        if (!entities_.contains(info.entity_id) && !pending_.contains(info.entity_id)) {
+        if ((!entities_.contains(info.entity_id)) && (!pending_.contains(info.entity_id))) {
             pending_.insert(info.entity_id);
         }
     }
@@ -732,7 +735,7 @@ void WidgetBridge::build_pending(std::int64_t now_ns)
 
 auto WidgetBridge::try_build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> bool
 {
-    if (!crawl_settled(entity_id, now_ns) || !build_entity(entity_id, now_ns)) {
+    if ((!crawl_settled(entity_id, now_ns)) || (!build_entity(entity_id, now_ns))) {
         return false;
     }
     crawl_waits_.erase(entity_id);
@@ -754,7 +757,7 @@ auto WidgetBridge::crawl_settled(Eui64 const& entity_id, std::int64_t now_ns) ->
 }
 
 auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> bool
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     auto const raws = ctrl_.cached_descriptors(entity_id);
 
     // Localized-name resolution (Clause 7.3.7): the localized string is
@@ -767,7 +770,7 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
     std::size_t locale_strings = 0;  ///< STRINGS the first LOCALE advertises
     std::size_t strings_cached = 0;
     for (auto const& raw : raws) {
-        if (raw.type == DESCRIPTOR_LOCALE && locale_strings == 0 && raw.data.size() >= DescriptorLocale::LENGTH) {
+        if ((raw.type == DESCRIPTOR_LOCALE) && (locale_strings == 0) && (raw.data.size() >= DescriptorLocale::LENGTH)) {
             DescriptorLocale locale{};
             span_load_padded(locale, make_const_span(raw.data));
             strings_base = locale.base_strings.get();
@@ -783,7 +786,7 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
         }
         auto const index = std::uint16_t(strings_base + ref->strings_descriptor_index);
         for (auto const& raw : raws) {
-            if (raw.type == DESCRIPTOR_STRINGS && raw.index == index && raw.data.size() >= DescriptorStrings::LENGTH) {
+            if ((raw.type == DESCRIPTOR_STRINGS) && (raw.index == index) && (raw.data.size() >= DescriptorStrings::LENGTH)) {
                 DescriptorStrings str{};
                 span_load_padded(str, make_const_span(raw.data));
                 return std::string{str.as_string_array()[ref->string_offset]->as_string_view()};
@@ -817,9 +820,9 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
     };
     std::vector<BlockRange> blocks;
     for (auto const& raw : raws) {
-        if (raw.type == DESCRIPTOR_ENTITY && raw.index == 0) {
+        if ((raw.type == DESCRIPTOR_ENTITY) && (raw.index == 0)) {
             entity_bytes = make_const_span(raw.data);
-        } else if (raw.type == DESCRIPTOR_CONFIGURATION && raw.index == 0) {
+        } else if ((raw.type == DESCRIPTOR_CONFIGURATION) && (raw.index == 0)) {
             config_bytes = make_const_span(raw.data);
         } else if (raw.type == DESCRIPTOR_CONTROL) {
             controls.push_back(&raw);
@@ -827,7 +830,7 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
             selectors.push_back(&raw);
         } else if (raw.type == DESCRIPTOR_MATRIX) {
             matrices.push_back(&raw);
-        } else if (raw.type == DESCRIPTOR_CONTROL_BLOCK && raw.data.size() >= DescriptorControlBlock::MINIMUM_LENGTH) {
+        } else if ((raw.type == DESCRIPTOR_CONTROL_BLOCK) && (raw.data.size() >= DescriptorControlBlock::MINIMUM_LENGTH)) {
             DescriptorControlBlock block{};
             span_load_padded(block, make_const_span(raw.data));
             blocks.push_back(
@@ -838,13 +841,13 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
     }
     auto group_of = [&](std::uint16_t control_index) -> std::string {
         for (auto const& block : blocks) {
-            if (control_index >= block.base && control_index < block.base + block.count) {
+            if ((control_index >= block.base) && (control_index < (block.base + block.count))) {
                 return block.name;
             }
         }
         return {};
     };
-    if (entity_bytes.size() < DescriptorEntity::LENGTH || config_bytes.size() < DescriptorConfiguration::LENGTH) {
+    if ((entity_bytes.size() < DescriptorEntity::LENGTH) || (config_bytes.size() < DescriptorConfiguration::LENGTH)) {
         return false;
     }
 
@@ -877,8 +880,8 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
             advertised_locales = config.descriptor_counts[i].count.get();
         }
     }
-    if (controls.size() < advertised_controls || selectors.size() < advertised_selectors || matrices.size() < advertised_matrices ||
-        blocks.size() < advertised_blocks) {
+    if ((controls.size() < advertised_controls) || (selectors.size() < advertised_selectors) ||
+        (matrices.size() < advertised_matrices) || (blocks.size() < advertised_blocks)) {
         return false;
     }
 
@@ -895,10 +898,11 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
             ++locales_cached;
         }
     }
-    bool const strings_pending = locales_cached < advertised_locales || (locale_strings > 0 && strings_cached < locale_strings);
+    bool const strings_pending =
+        (locales_cached < advertised_locales) || ((locale_strings > 0) && (strings_cached < locale_strings));
     if (strings_pending) {
         auto const [it, first] = strings_deadline_.try_emplace(entity_id, now_ns + STRINGS_GRACE_NS);
-        if (first || now_ns < it->second) {
+        if (first || (now_ns < it->second)) {
             return false;
         }
     }
@@ -929,8 +933,8 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
 
     // AVB_INTERFACEs: the static half of the interface panel. The live
     // half (GET_AVB_INFO) is read once unsolicited registration confirms.
-    for (auto const& raw : raws) {
-        if (raw.type != DESCRIPTOR_AVB_INTERFACE || raw.data.size() < DescriptorAvbInterface::MINIMUM_LENGTH) {
+    for (auto const& raw : raws) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+        if ((raw.type != DESCRIPTOR_AVB_INTERFACE) || (raw.data.size() < DescriptorAvbInterface::MINIMUM_LENGTH)) {
             continue;
         }
         DescriptorAvbInterface d{};
@@ -954,7 +958,7 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
     auto const symbols = nanoavb::derive_aem_symbols(symbol_input);
     auto symbol_of = [&](std::uint16_t type, std::uint16_t index) -> std::string {
         for (std::size_t i = 0; i < symbol_input.size(); ++i) {
-            if (symbol_input[i].descriptor_type == type && symbol_input[i].descriptor_index == index && i < symbols.size()) {
+            if ((symbol_input[i].descriptor_type == type) && (symbol_input[i].descriptor_index == index) && (i < symbols.size())) {
                 return symbols[i].symbol;
             }
         }
@@ -966,7 +970,7 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
     // else "TYPE[i]".
     auto name_of_descriptor = [&](std::uint16_t type, std::uint16_t index) -> std::string {
         for (auto const& raw : raws) {
-            if (raw.type == type && raw.index == index && raw.data.size() >= 4 + AtdeccString::LENGTH + 2) {
+            if ((raw.type == type) && (raw.index == index) && (raw.data.size() >= (4 + AtdeccString::LENGTH + 2))) {
                 AtdeccString name{};
                 std::memcpy(&name, raw.data.data() + 4, sizeof name);
                 auto const at = 4 + AtdeccString::LENGTH;
@@ -980,7 +984,7 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
         return {};
     };
 
-    for (auto const* raw : controls) {
+    for (auto const* raw : controls) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         WidgetSpec spec;
         spec.control_index = raw->index;
         span_load_padded(spec.descriptor, make_const_span(raw->data));
@@ -1000,7 +1004,7 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
             bool any = false;
             for (auto const ref : spec.projection.value_string_refs) {
                 spec.value_labels.push_back(localized_of(ref));
-                any = any || !spec.value_labels.back().empty();
+                any = any || (!spec.value_labels.back().empty());
             }
             if (!any) {
                 spec.value_labels.clear();
@@ -1010,7 +1014,7 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
         entity.widgets.push_back(std::move(spec));
     }
 
-    for (auto const* raw : selectors) {
+    for (auto const* raw : selectors) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         if (raw->data.size() < DescriptorSignalSelector::LENGTH) {
             continue;
         }
@@ -1032,7 +1036,7 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
         auto const offset = std::max<std::size_t>(desc.sources_offset.get(), DescriptorSignalSelector::LENGTH);
         for (std::size_t i = 0; i < desc.number_of_sources.get(); ++i) {
             auto const at = offset + (i * SignalSource::LENGTH);
-            if (at + SignalSource::LENGTH > raw->data.size()) {
+            if ((at + SignalSource::LENGTH) > raw->data.size()) {
                 break;
             }
             SignalSource source{};
@@ -1159,7 +1163,7 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
 }
 
 void WidgetBridge::apply_labels(std::uint64_t entity_model_id, WidgetSpec& spec)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     auto& p = spec.projection;
     if (labels_ == nullptr) {
         return;
@@ -1175,7 +1179,7 @@ void WidgetBridge::apply_labels(std::uint64_t entity_model_id, WidgetSpec& spec)
         if (enumerated.empty()) {
             return;
         }
-        for (std::size_t position = 0; position < p.options.size() && position < p.option_labels.size(); ++position) {
+        for (std::size_t position = 0; (position < p.options.size()) && (position < p.option_labels.size()); ++position) {
             for (auto const& option : enumerated) {
                 if (option.value == double(position)) {
                     p.option_labels[position] = option.label;
@@ -1193,7 +1197,7 @@ void WidgetBridge::apply_labels(std::uint64_t entity_model_id, WidgetSpec& spec)
     // grid-derived select) can carry a schema enumeration; selector-family
     // controls already own their options.
     bool const linear_integer = p.value_type <= atdecc::aem::CONTROL_LINEAR_UINT64;
-    if (!linear_integer || p.kind == WidgetKind::opaque || p.kind == WidgetKind::text) {
+    if ((!linear_integer) || (p.kind == WidgetKind::opaque) || (p.kind == WidgetKind::text)) {
         return;
     }
     auto const enumerated = labels_->options_for(entity_model_id, spec.control_index, false);
@@ -1238,7 +1242,7 @@ void WidgetBridge::on_ws_message(std::size_t slot, std::span<std::uint8_t const>
     auto const msg = json_scan(std::string_view{reinterpret_cast<char const*>(payload.data()), payload.size()});
     if (!msg.has_value()) {
         send_to(slot, message_error("malformed message", Eui64{}, -1));
-    } else if (!handle_connection_op(slot, *msg) && !handle_clock_op(slot, *msg)) {
+    } else if ((!handle_connection_op(slot, *msg)) && (!handle_clock_op(slot, *msg))) {
         handle_widget_op(slot, *msg);
     }
     flush_outboxes();
@@ -1260,16 +1264,16 @@ void WidgetBridge::handle_widget_op(std::size_t slot, JsonMessage const& msg)
     if (op == "refresh") {
         replay_entities_to(slot);
         clients_[slot].connections_replayed = false;  // and the streams and connections, next pump
-    } else if ((op == "open" || op == "close") && entity.has_value() && msg.string_of("group").has_value()) {
+    } else if (((op == "open") || (op == "close")) && entity.has_value() && msg.string_of("group").has_value()) {
         Eui64 group_target{};
         group_target.from_uint64(*entity);
         handle_client_group(slot, group_target, std::string(*msg.string_of("group")), op == "open");
-    } else if (op == "get" && entity.has_value() && control.has_value()) {
+    } else if ((op == "get") && entity.has_value() && control.has_value()) {
         handle_client_get(slot, *entity, std::int64_t(*control), address, 0);
-    } else if (op == "set" && entity.has_value() && control.has_value() && msg.array_of("values") != nullptr) {
+    } else if ((op == "set") && entity.has_value() && control.has_value() && (msg.array_of("values") != nullptr)) {
         auto const cell = std::int64_t(msg.number_of("at").value_or(-1.0));
         handle_client_set(slot, *entity, std::int64_t(*control), address, cell, msg.array_of("values")->numbers, 0);
-    } else if (op == "rename" && entity.has_value() && control.has_value() && msg.string_of("name").has_value()) {
+    } else if ((op == "rename") && entity.has_value() && control.has_value() && msg.string_of("name").has_value()) {
         handle_client_rename(slot, *entity, std::int64_t(*control), address, *msg.string_of("name"), 0);
     } else {
         send_to(slot, message_error("unknown or incomplete op", Eui64{}, -1));
@@ -1325,7 +1329,7 @@ void WidgetBridge::handle_client_set(
     std::int64_t cell,
     std::span<double const> values,
     std::int64_t now_ns)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     Eui64 id{};
     id.from_uint64(entity_id);
     auto const it = entities_.find(id);
@@ -1352,12 +1356,12 @@ void WidgetBridge::handle_client_set(
         return;
     }
 
-    if (address == WidgetAddress::matrix) {
+    if (address == WidgetAddress::matrix) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         // One crosspoint: `at` addresses the cell (row * width + column),
         // one value, range-checked against the cell metadata.
         auto const cells = std::size_t(spec->matrix_width) * spec->matrix_height;
-        if (values.size() != 1 || cell < 0 || std::size_t(cell) >= cells || values[0] < spec->projection.minimum ||
-            values[0] > spec->projection.maximum) {
+        if ((values.size() != 1) || (cell < 0) || (std::size_t(cell) >= cells) || (values[0] < spec->projection.minimum) ||
+            (values[0] > spec->projection.maximum)) {
             send_to(slot, message_error("cell or value out of range", id, control_index));
             return;
         }
@@ -1387,10 +1391,10 @@ void WidgetBridge::handle_client_set(
         return;
     }
 
-    if (address == WidgetAddress::selector) {
+    if (address == WidgetAddress::selector) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         // The value is an index into the authored source list.
-        if (values.size() != 1 || values[0] < 0.0 || values[0] >= double(spec->sources.size()) ||
-            values[0] != double(std::int64_t(values[0]))) {
+        if ((values.size() != 1) || (values[0] < 0.0) || (values[0] >= double(spec->sources.size())) ||
+            (values[0] != double(std::int64_t(values[0])))) {
             send_to(slot, message_error("not an authored source index", id, control_index));
             return;
         }
@@ -1467,9 +1471,9 @@ void WidgetBridge::handle_client_rename(
 }
 
 void WidgetBridge::handle_name_response(Eui64 const& entity_id, std::span<std::uint8_t const> response)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     // The SET_NAME echo: 8-byte name header + the 64-byte name.
-    if (response.size() < AemNameCommandPayload::LENGTH + AtdeccString::LENGTH) {
+    if (response.size() < (AemNameCommandPayload::LENGTH + AtdeccString::LENGTH)) {
         return;
     }
     AemNameCommandPayload hdr{};
@@ -1504,7 +1508,7 @@ void WidgetBridge::handle_name_response(Eui64 const& entity_id, std::span<std::u
     // response echoes the command, so the effective name is ours to know).
     auto const object_name = std::string{name.as_string_view()};
     auto const effective = object_name.empty() ? spec->authored_name : object_name;
-    if (!spec->is_selector && !spec->is_matrix) {
+    if ((!spec->is_selector) && (!spec->is_matrix)) {
         spec->descriptor.object_name = AtdeccString{effective};
     }
     // Re-resolve the display preference — sticker, else manufacturer
@@ -1592,13 +1596,13 @@ void WidgetBridge::replay_entities_to(std::size_t slot)
 void WidgetBridge::broadcast_scoped(Eui64 const& entity_id, WidgetSpec const& spec, std::string const& message)
 {
     auto const it = entities_.find(entity_id);
-    if (it == entities_.end() || !it->second.jumbo()) {
+    if ((it == entities_.end()) || (!it->second.jumbo())) {
         broadcast(message);
         return;
     }
     for (auto& [slot, client] : clients_) {
         auto const open = client.open_groups.find(entity_id.to_uint64());
-        if (open != client.open_groups.end() && open->second.count(spec.group) != 0) {
+        if ((open != client.open_groups.end()) && (open->second.count(spec.group) != 0)) {
             send_to(slot, message);
         }
     }
@@ -1620,7 +1624,7 @@ void WidgetBridge::replay_group_to(std::size_t slot, EntityWidgets const& entity
 void WidgetBridge::handle_client_group(std::size_t slot, Eui64 const& entity_id, std::string const& group, bool open)
 {
     auto const it = entities_.find(entity_id);
-    if (it == entities_.end() || !it->second.jumbo()) {
+    if ((it == entities_.end()) || (!it->second.jumbo())) {
         send_to(slot, message_error("unknown or non-jumbo entity", entity_id, -1));
         return;
     }
@@ -1701,10 +1705,10 @@ void WidgetBridge::request_interface_descriptor(Eui64 const& entity_id, Interfac
 }
 
 void WidgetBridge::handle_interface_descriptor_response(Eui64 const& entity_id, std::span<std::uint8_t const> response)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     // AemReadDescriptorResponsePayload header, then the descriptor, which
     // names its own type and index.
-    if (response.size() < AemReadDescriptorResponsePayload::LENGTH + DescriptorAvbInterface::MINIMUM_LENGTH) {
+    if (response.size() < (AemReadDescriptorResponsePayload::LENGTH + DescriptorAvbInterface::MINIMUM_LENGTH)) {
         return;
     }
     auto const payload = response.subspan(AemReadDescriptorResponsePayload::LENGTH);
@@ -1727,13 +1731,13 @@ void WidgetBridge::handle_interface_descriptor_response(Eui64 const& entity_id, 
     InterfaceInfo& iface = *it;
     InterfaceInfo const before = iface;
     fill_interface_fields(iface, d);
-    bool const changed = before.mac != iface.mac || before.clock_identity != iface.clock_identity ||
-        before.interface_flags != iface.interface_flags || before.priority1 != iface.priority1 ||
-        before.clock_class != iface.clock_class || before.offset_scaled_log_variance != iface.offset_scaled_log_variance ||
-        before.clock_accuracy != iface.clock_accuracy || before.priority2 != iface.priority2 ||
-        before.domain_number != iface.domain_number || before.log_sync_interval != iface.log_sync_interval ||
-        before.log_announce_interval != iface.log_announce_interval || before.log_pdelay_interval != iface.log_pdelay_interval ||
-        before.port_number != iface.port_number;
+    bool const changed = (before.mac != iface.mac) || (before.clock_identity != iface.clock_identity) ||
+        (before.interface_flags != iface.interface_flags) || (before.priority1 != iface.priority1) ||
+        (before.clock_class != iface.clock_class) || (before.offset_scaled_log_variance != iface.offset_scaled_log_variance) ||
+        (before.clock_accuracy != iface.clock_accuracy) || (before.priority2 != iface.priority2) ||
+        (before.domain_number != iface.domain_number) || (before.log_sync_interval != iface.log_sync_interval) ||
+        (before.log_announce_interval != iface.log_announce_interval) ||
+        (before.log_pdelay_interval != iface.log_pdelay_interval) || (before.port_number != iface.port_number);
     if (changed) {
         broadcast(message_interface(entity, iface));
     }
@@ -1746,7 +1750,7 @@ void WidgetBridge::pump_avb_info(std::int64_t now_ns)
     // entities that do push unsolicited GET_AVB_INFO arrive sooner anyway.
     for (auto& [entity_id, entity] : entities_) {
         for (auto& iface : entity.interfaces) {
-            if (iface.last_poll_ns != 0 && now_ns - iface.last_poll_ns >= AVB_INFO_POLL_NS) {
+            if ((iface.last_poll_ns != 0) && ((now_ns - iface.last_poll_ns) >= AVB_INFO_POLL_NS)) {
                 request_avb_info(entity_id, iface, now_ns);
             }
         }
@@ -1754,7 +1758,7 @@ void WidgetBridge::pump_avb_info(std::int64_t now_ns)
 }
 
 void WidgetBridge::handle_avb_info_response(Eui64 const& entity_id, std::span<std::uint8_t const> response)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     if (response.size() < AemAvbInfoPayload::LENGTH) {
         return;
     }
@@ -1782,7 +1786,7 @@ void WidgetBridge::handle_avb_info_response(Eui64 const& entity_id, std::span<st
     auto const count = p.msrp_mappings_count.get();
     for (std::size_t i = 0; i < count; ++i) {
         auto const at = AemAvbInfoPayload::LENGTH + (i * 4);
-        if (at + 4 > response.size()) {
+        if ((at + 4) > response.size()) {
             break;
         }
         iface.msrp_mappings.push_back(
@@ -1790,9 +1794,9 @@ void WidgetBridge::handle_avb_info_response(Eui64 const& entity_id, std::span<st
              .priority = response[at + 1],
              .vlan_id = static_cast<std::uint16_t>((response[at + 2] << 8U) | response[at + 3])});
     }
-    bool const changed = !before.live || before.gptp_grandmaster_id != iface.gptp_grandmaster_id ||
-        before.propagation_delay != iface.propagation_delay || before.gptp_domain_number != iface.gptp_domain_number ||
-        before.avb_flags != iface.avb_flags || before.msrp_mappings.size() != iface.msrp_mappings.size();
+    bool const changed = (!before.live) || (before.gptp_grandmaster_id != iface.gptp_grandmaster_id) ||
+        (before.propagation_delay != iface.propagation_delay) || (before.gptp_domain_number != iface.gptp_domain_number) ||
+        (before.avb_flags != iface.avb_flags) || (before.msrp_mappings.size() != iface.msrp_mappings.size());
     if (changed) {
         broadcast(message_avb_info(entity, iface));
     }
@@ -1835,7 +1839,7 @@ void WidgetBridge::pump_live_state(std::int64_t const now_ns)
 {
     pump_avb_info(now_ns);
     for (auto& [entity_id, entity] : entities_) {
-        if (entity.clocks_polled_ns != 0 && now_ns - entity.clocks_polled_ns >= AVB_INFO_POLL_NS) {
+        if ((entity.clocks_polled_ns != 0) && ((now_ns - entity.clocks_polled_ns) >= AVB_INFO_POLL_NS)) {
             request_clock_sources(entity_id, entity, now_ns);
         }
     }
@@ -1847,7 +1851,7 @@ void WidgetBridge::follow_clock_sources(ControllerEvent const& event, std::int64
         handle_clock_command_completed(*completed, now_ns);
     }
     if (auto const* unsolicited = std::get_if<UnsolicitedEvent>(&event)) {
-        if (unsolicited->command_type == AEM_COMMAND_SET_CLOCK_SOURCE && unsolicited->aem_status == AEM_STATUS_SUCCESS) {
+        if ((unsolicited->command_type == AEM_COMMAND_SET_CLOCK_SOURCE) && (unsolicited->aem_status == AEM_STATUS_SUCCESS)) {
             take_clock_source(unsolicited->entity_id, unsolicited->response, false);
         }
     }
@@ -1859,12 +1863,12 @@ void WidgetBridge::handle_clock_command_completed(CommandCompletedEvent const& c
     if (it == entities_.end()) {
         return;
     }
-    if (completed.command_type == AEM_COMMAND_REGISTER_UNSOLICITED_NOTIFICATION && completed.ok()) {
+    if ((completed.command_type == AEM_COMMAND_REGISTER_UNSOLICITED_NOTIFICATION) && completed.ok()) {
         // The descriptor has the source of when it was read: read the one
         // in force, now that every later change is told of.
         request_clock_sources(it->first, it->second, now_ns);
     }
-    if (completed.command_type == AEM_COMMAND_GET_CLOCK_SOURCE && completed.ok()) {
+    if ((completed.command_type == AEM_COMMAND_GET_CLOCK_SOURCE) && completed.ok()) {
         take_clock_source(completed.entity_id, completed.response, false);
     }
     if (completed.command_type == AEM_COMMAND_SET_CLOCK_SOURCE) {
@@ -1914,7 +1918,7 @@ auto WidgetBridge::clock_request(JsonMessage const& msg) -> std::optional<Contro
     auto const source = msg.number_of("source").value_or(-1.0);
     // Compared as the numbers they came as, so half a source is no source.
     auto const* const clock = find_clock(entity, msg.number_of("domain").value_or(-1.0));
-    if (clock == nullptr || !std::ranges::contains(clock->sources, source, [](auto const& s) { return double(s.index); })) {
+    if ((clock == nullptr) || (!std::ranges::contains(clock->sources, source, [](auto const& s) { return double(s.index); }))) {
         return std::nullopt;
     }
     return ControllerAction{
@@ -2071,7 +2075,7 @@ void write_widget_names(JsonWriter& w, WidgetSpec const& spec)
     if (!spec.group.empty()) {
         w.field("group", spec.group);
     }
-    if (!spec.is_selector && !spec.is_matrix) {
+    if ((!spec.is_selector) && (!spec.is_matrix)) {
         // The control_type EUI-64 — clients pick "primary" channel
         // controls (GAIN, MUTE) from it generically.
         w.field_hex64("ct", spec.descriptor.control_type.to_uint64());
@@ -2095,8 +2099,8 @@ void write_widget_kind(JsonWriter& w, ControlProjection const& p)
         // holds, not readings.
         w.field("unknown", true);
     }
-    if (p.kind == WidgetKind::slider || p.kind == WidgetKind::toggle || p.kind == WidgetKind::meter ||
-        p.kind == WidgetKind::matrix || p.kind == WidgetKind::identify) {
+    if ((p.kind == WidgetKind::slider) || (p.kind == WidgetKind::toggle) || (p.kind == WidgetKind::meter) ||
+        (p.kind == WidgetKind::matrix) || (p.kind == WidgetKind::identify)) {
         w.field("min", p.minimum);
         w.field("max", p.maximum);
         w.field("step", p.step);
@@ -2144,7 +2148,7 @@ void write_select_options(JsonWriter& w, ControlProjection const& p)
 void write_widget_details(JsonWriter& w, WidgetSpec const& spec)
 {
     auto const& p = spec.projection;
-    if (p.kind == WidgetKind::slider && !spec.value_labels.empty()) {
+    if ((p.kind == WidgetKind::slider) && (!spec.value_labels.empty())) {
         // Multi-value sliders: one label per entry of `values`.
         write_labels(w, "labels", spec.value_labels);
     }
@@ -2241,7 +2245,7 @@ auto WidgetBridge::message_departed(Eui64 const& entity_id) -> std::string
 }
 
 auto WidgetBridge::message_groups(EntityWidgets const& e) const -> std::vector<std::string>
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     // Group names in first-widget order with their widget counts; the
     // block-less remainder rides under "" (the client's Misc bucket).
     std::vector<std::pair<std::string, std::size_t>> groups;
@@ -2264,7 +2268,7 @@ auto WidgetBridge::message_groups(EntityWidgets const& e) const -> std::vector<s
     std::vector<std::string> frames;
     std::size_t i = 0;
     std::int64_t seq = 0;
-    while (i < groups.size() || frames.empty()) {
+    while ((i < groups.size()) || frames.empty()) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         std::string out;
         JsonWriter w{out};
         w.begin_object();
@@ -2272,7 +2276,7 @@ auto WidgetBridge::message_groups(EntityWidgets const& e) const -> std::vector<s
         w.field_hex64("entity", e.entity_id.to_uint64());
         w.field("seq", seq++);
         w.begin_array("groups");
-        while (i < groups.size() && out.size() < target) {
+        while ((i < groups.size()) && (out.size() < target)) {
             w.begin_object();
             w.field("name", groups[i].first);
             w.field("count", std::int64_t(groups[i].second));

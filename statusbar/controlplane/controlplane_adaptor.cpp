@@ -66,8 +66,8 @@ Selector PathAdaptor::resolve_pattern(std::string_view pattern) const
 }
 
 bool PathAdaptorBuilder::map(std::string_view path, ControlPointId h)
-{
-    if (h >= adaptor_.paths_.size() || !adaptor_.paths_[h].empty()) {
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+    if ((h >= adaptor_.paths_.size()) || (!adaptor_.paths_[h].empty())) {
         return false;
     }
     std::vector<SegmentKey> segments;

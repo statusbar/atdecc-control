@@ -21,7 +21,7 @@ using namespace statusbar;
 
 int main(int argc, char** argv)
 {
-    bool describe = argc > 1 && std::string(argv[1]) == "--describe";
+    bool describe = (argc > 1) && (std::string(argv[1]) == "--describe");
     auto ns = controlplane_devices::build_galaxy_816_namespace();
     if (describe) {
         controlplane::Selector all(ns.size());

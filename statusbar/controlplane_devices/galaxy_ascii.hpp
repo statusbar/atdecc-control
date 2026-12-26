@@ -66,7 +66,7 @@ class GalaxyLineBuffer
     void feed(std::string_view bytes, Visit&& visit)
     {
         for (char c : bytes) {
-            if (c == '\n' || c == '\r') {
+            if ((c == '\n') || (c == '\r')) {
                 if (!pending_.empty()) {
                     visit(std::string_view(pending_));
                     pending_.clear();

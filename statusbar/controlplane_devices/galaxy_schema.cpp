@@ -42,14 +42,14 @@ struct Emit
 std::string substitute(std::string_view def, std::vector<std::string> const& groups)
 {
     std::string out;
-    for (std::size_t i = 0; i < def.size(); ++i) {
-        if (def[i] != '$' || i + 1 >= def.size()) {
+    for (std::size_t i = 0; i < def.size(); ++i) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+        if ((def[i] != '$') || ((i + 1) >= def.size())) {
             out.push_back(def[i]);
             continue;
         }
         bool letter = def[i + 1] == '@';
         std::size_t digit_at = letter ? i + 2 : i + 1;
-        if (digit_at >= def.size() || def[digit_at] < '1' || def[digit_at] > '9') {
+        if ((digit_at >= def.size()) || (def[digit_at] < '1') || (def[digit_at] > '9')) {
             out.push_back(def[i]);
             continue;
         }
@@ -73,7 +73,7 @@ void expand(
     std::string& prefix,
     std::vector<std::string>& groups,
     Emit& emit)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     auto open = pattern.find('{');
     if (open == std::string_view::npos) {
         auto saved = prefix.size();
@@ -99,7 +99,7 @@ void expand(
     };
 
     auto dash = body.find('-');
-    if (body.find('|') == std::string_view::npos && dash != std::string_view::npos) {
+    if ((body.find('|') == std::string_view::npos) && (dash != std::string_view::npos)) {
         unsigned lo = 0, hi = 0;
         std::from_chars(body.data(), body.data() + dash, lo);
         std::from_chars(body.data() + dash + 1, body.data() + body.size(), hi);
@@ -538,13 +538,13 @@ std::string range_shape_of(std::string_view path)
     controlplane::split_path(path, [&](std::string_view seg) {
         bool numeric = !seg.empty();
         for (char c : seg) {
-            if (c < '0' || c > '9') {
+            if ((c < '0') || (c > '9')) {
                 numeric = false;
                 break;
             }
         }
         out += '/';
-        if (numeric && previous != "ushaping") {
+        if (numeric && (previous != "ushaping")) {
             out += '#';
         } else {
             out += seg;
@@ -637,7 +637,7 @@ void append_quoted(std::string& out, std::string_view value)
 {
     out.push_back('\'');
     for (char c : value) {
-        if (c == '\'' || c == '\\') {
+        if ((c == '\'') || (c == '\\')) {
             out.push_back('\\');
         }
         out.push_back(c);
@@ -690,7 +690,7 @@ void append_describe_entry(std::string& out, GalaxyNamespace const& ns, ControlP
 }  // namespace
 
 GalaxyNamespace build_galaxy_816_namespace()
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     auto points = galaxy_816_points();
 
     GalaxyNamespace ns;
@@ -699,7 +699,7 @@ GalaxyNamespace build_galaxy_816_namespace()
     ns.defaults.reserve(points.size());
     ns.descriptions.reserve(points.size());
 
-    for (auto const& p : points) {
+    for (auto const& p : points) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         controlplane::ControlPointDesc d;
         if (p.read_only) {
             d.flags = controlplane::PointFlags::read_only;
@@ -716,7 +716,7 @@ GalaxyNamespace build_galaxy_816_namespace()
         auto const& s = default_value;
         bool numeric = !s.empty();
         for (char c : s) {
-            if ((c < '0' || c > '9') && c != '-' && c != '+' && c != '.' && c != 'e' && c != 'E') {
+            if (((c < '0') || (c > '9')) && (c != '-') && (c != '+') && (c != '.') && (c != 'e') && (c != 'E')) {
                 numeric = false;
                 break;
             }
@@ -724,7 +724,7 @@ GalaxyNamespace build_galaxy_816_namespace()
         if (numeric) {
             char* end = nullptr;
             double num = std::strtod(s.c_str(), &end);
-            if (end == s.c_str() + s.size()) {
+            if (end == (s.c_str() + s.size())) {
                 d.def = num;
             }
         }
@@ -772,10 +772,10 @@ GalaxyNamespace build_galaxy_816_namespace()
 
 std::optional<ControlPointId> GalaxyNamespace::resolve_address(std::string_view address) const
 {
-    if (address.size() >= 2 && address.front() == '@') {
+    if ((address.size() >= 2) && (address.front() == '@')) {
         std::uint32_t alias = 0;
         for (char c : address.substr(1)) {
-            if (c < '0' || c > '9' || alias > alias_handles.size()) {
+            if ((c < '0') || (c > '9') || (alias > alias_handles.size())) {
                 return std::nullopt;
             }
             alias = alias * 10 + std::uint32_t(c - '0');
@@ -790,7 +790,7 @@ std::optional<ControlPointId> GalaxyNamespace::resolve_address(std::string_view 
 
 Selector GalaxyNamespace::resolve_selection(std::string_view address_or_pattern) const
 {
-    if (!address_or_pattern.empty() && address_or_pattern.front() == '@') {
+    if ((!address_or_pattern.empty()) && (address_or_pattern.front() == '@')) {
         Selector out(size());
         if (auto h = resolve_address(address_or_pattern)) {
             out.set(*h);

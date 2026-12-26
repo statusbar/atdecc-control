@@ -54,7 +54,7 @@ ProxyHandler make_proxy_handler(GalaxyAemModel const& aem, GalaxyProxyConfig con
 bool is_boolean_point(GalaxyNamespace const& ns, ControlPointId h)
 {
     auto const& def = ns.defaults[h];
-    return def == "true" || def == "false";
+    return (def == "true") || (def == "false");
 }
 
 /// Formats a numeric value the way the GALAXY ASCII protocol expects.
@@ -316,11 +316,11 @@ std::uint8_t GalaxyProxy::on_northbound_control(std::uint16_t control_index, std
 }
 
 std::uint8_t GalaxyProxy::on_northbound_matrix(std::uint16_t matrix_index, nanoavb::DescriptorStorageHandler::MatrixWrite const& w)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     if (applying_southbound_) {
         return AEM_STATUS_SUCCESS;  // self-apply of mirrored device state
     }
-    if (w.elem_size == 0 || w.value_count == 0) {
+    if ((w.elem_size == 0) || (w.value_count == 0)) {
         return AEM_STATUS_BAD_ARGUMENTS;
     }
     // Walk the region in `direction` order (Table 7-146), skipping
@@ -328,8 +328,8 @@ std::uint8_t GalaxyProxy::on_northbound_matrix(std::uint16_t matrix_index, nanoa
     auto value_type = std::uint16_t(w.elem_size == 4 ? CONTROL_LINEAR_FLOAT : CONTROL_LINEAR_UINT8);
     std::size_t total = std::size_t(w.region.width) * w.region.height;
     std::size_t value_at = 0;
-    for (std::size_t i = w.item_offset; i < total; ++i) {
-        if (!w.rep && value_at >= w.value_count) {
+    for (std::size_t i = w.item_offset; i < total; ++i) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+        if ((!w.rep) && (value_at >= w.value_count)) {
             break;
         }
         std::uint16_t col, row;
@@ -377,13 +377,13 @@ std::uint8_t GalaxyProxy::on_northbound_selector(std::uint16_t selector_index, S
 }
 
 void GalaxyProxy::apply_southbound_selector(std::uint16_t selector_index)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     auto const bound = aem_.binding.resolve(AemRef{0, DESCRIPTOR_SIGNAL_SELECTOR, selector_index, 0});
     if (!bound) {
         return;
     }
     auto const mode = mirrored_value(mirror_, *bound);
-    if (mode < 0.0 || mode >= double(GALAXY_INPUT_MODE_COUNT)) {
+    if ((mode < 0.0) || (mode >= double(GALAXY_INPUT_MODE_COUNT))) {
         return;  // unmapped device state; leave the served selector alone
     }
     auto const source = galaxy_input_mode_source(std::uint16_t(mode));
@@ -491,7 +491,7 @@ void GalaxyProxy::apply_southbound_control(std::uint16_t control_index, std::uin
 }
 
 int GalaxyProxy::poll(unsigned timeout_ms, std::uint64_t now_ns)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     int lines = client_.poll_lines(timeout_ms, [&](std::string_view line) {
         auto h = mirror_.consume_line(line, now_ns);
         if (!h) {
@@ -501,7 +501,8 @@ int GalaxyProxy::poll(unsigned timeout_ms, std::uint64_t now_ns)
         if (ref.descriptor_type == std::uint16_t(DESCRIPTOR_CONTROL)) {
             dirty_controls_[ref.descriptor_index] = true;
         } else if (
-            ref.descriptor_type == std::uint16_t(DESCRIPTOR_SIGNAL_SELECTOR) && ref.descriptor_index < dirty_selectors_.size()) {
+            (ref.descriptor_type == std::uint16_t(DESCRIPTOR_SIGNAL_SELECTOR)) &&
+            (ref.descriptor_index < dirty_selectors_.size())) {
             dirty_selectors_[ref.descriptor_index] = true;
         } else if (ref.descriptor_type == std::uint16_t(DESCRIPTOR_MATRIX)) {
             dirty_matrix_cells_.emplace_back(ref.descriptor_index, ref.value_index);

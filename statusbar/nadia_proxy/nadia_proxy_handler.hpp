@@ -56,7 +56,7 @@ class ProxyHandler : public nanoavb::DescriptorStorageHandler
         if (!nanoavb::DescriptorStorageHandler::on_get_control(id, desc)) {
             return false;
         }
-        if (id.ref.descriptor_index != IDENTIFY_CONTROL && patch_) {
+        if ((id.ref.descriptor_index != IDENTIFY_CONTROL) && patch_) {
             patch_(id.ref.descriptor_index, desc);
         }
         return true;
@@ -65,8 +65,8 @@ class ProxyHandler : public nanoavb::DescriptorStorageHandler
     auto on_set_descriptor_value(uint16_t command_type, nanoavb::DescriptorId id, std::span<uint8_t const> value)
         -> uint8_t override
     {
-        if (command_type == atdecc::AEM_COMMAND_SET_CONTROL && id.ref.descriptor_type == atdecc::aem::DESCRIPTOR_CONTROL &&
-            id.ref.descriptor_index != IDENTIFY_CONTROL && set_) {
+        if ((command_type == atdecc::AEM_COMMAND_SET_CONTROL) && (id.ref.descriptor_type == atdecc::aem::DESCRIPTOR_CONTROL) &&
+            (id.ref.descriptor_index != IDENTIFY_CONTROL) && set_) {
             return set_(id.ref.descriptor_index, value);
         }
         return nanoavb::DescriptorStorageHandler::on_set_descriptor_value(command_type, id, value);
@@ -76,8 +76,8 @@ class ProxyHandler : public nanoavb::DescriptorStorageHandler
         uint16_t command_type, nanoavb::DescriptorId id, std::span<uint8_t const> request, std::span<uint8_t> out)
         -> size_t override
     {
-        if (command_type == atdecc::AEM_COMMAND_GET_CONTROL && id.ref.descriptor_type == atdecc::aem::DESCRIPTOR_CONTROL &&
-            id.ref.descriptor_index != IDENTIFY_CONTROL && get_) {
+        if ((command_type == atdecc::AEM_COMMAND_GET_CONTROL) && (id.ref.descriptor_type == atdecc::aem::DESCRIPTOR_CONTROL) &&
+            (id.ref.descriptor_index != IDENTIFY_CONTROL) && get_) {
             return get_(id.ref.descriptor_index, out);
         }
         return nanoavb::DescriptorStorageHandler::on_get_descriptor_value(command_type, id, request, out);

@@ -93,7 +93,7 @@ struct PatternSeg
 
     bool is_literal() const noexcept { return kind == Kind::literal; }
     SegmentKey literal_key() const noexcept { return key; }
-    bool matches(SegmentKey k) const noexcept { return kind == Kind::any || is_numeric_key(k); }
+    bool matches(SegmentKey k) const noexcept { return (kind == Kind::any) || is_numeric_key(k); }
 };
 
 /// The growable build phase: a core FlatTrieBuilder plus the heap storage

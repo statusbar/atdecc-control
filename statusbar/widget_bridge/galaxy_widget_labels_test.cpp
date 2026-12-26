@@ -52,9 +52,9 @@ TEST(galaxy_widget_labels, enumerated_and_continuous_controls)
         auto const options = provider.options_for(galaxy_proxy::GALAXY_PROXY_ENTITY_MODEL_ID_GX816, *highpass_index, false);
         EXPECT_EQ(options.size(), 12U);
         if (options.size() == 12) {
-            EXPECT_TRUE(options[0].value == 1.0 && options[0].label == "BUTTERWORTH_6DB");
-            EXPECT_TRUE(options[8].value == 9.0 && options[8].label == "LINKWITZ_RILEY_12DB");
-            EXPECT_TRUE(options[10].value == 11.0 && options[11].value == 11.0);
+            EXPECT_TRUE((options[0].value == 1.0) && (options[0].label == "BUTTERWORTH_6DB"));
+            EXPECT_TRUE((options[8].value == 9.0) && (options[8].label == "LINKWITZ_RILEY_12DB"));
+            EXPECT_TRUE((options[10].value == 11.0) && (options[11].value == 11.0));
         }
     }
 
@@ -74,8 +74,8 @@ TEST(galaxy_widget_labels, enumerated_and_continuous_controls)
     auto const rows = provider.matrix_row_labels(galaxy_proxy::GALAXY_PROXY_ENTITY_MODEL_ID_GX816, 0, 32);
     EXPECT_EQ(rows.size(), 32U);
     if (rows.size() == 32) {
-        EXPECT_TRUE(rows[0] == "Input 1" && rows[7] == "Input 8");
-        EXPECT_TRUE(rows[8] == "Matrix In 1" && rows[31] == "Matrix In 24");
+        EXPECT_TRUE((rows[0] == "Input 1") && (rows[7] == "Input 8"));
+        EXPECT_TRUE((rows[8] == "Matrix In 1") && (rows[31] == "Matrix In 24"));
     }
     EXPECT_TRUE(provider.matrix_row_labels(galaxy_proxy::GALAXY_PROXY_ENTITY_MODEL_ID_GX816, 0, 16).empty());
     EXPECT_TRUE(provider.matrix_row_labels(0x1122334455667788ULL, 0, 32).empty());
@@ -86,9 +86,9 @@ TEST(galaxy_widget_labels, enumerated_and_continuous_controls)
     auto const modes = provider.options_for(galaxy_proxy::GALAXY_PROXY_ENTITY_MODEL_ID_GX816, 0, true);
     EXPECT_EQ(modes.size(), 6U);
     if (modes.size() == 6) {
-        EXPECT_TRUE(modes[0].value == 0.0 && modes[0].label == "INPUT_MODE_NULL");
-        EXPECT_TRUE(modes[1].value == 1.0 && modes[1].label == "INPUT_MODE_ANALOG");
-        EXPECT_TRUE(modes[4].value == 4.0 && modes[4].label == "INPUT_MODE_AVB");
+        EXPECT_TRUE((modes[0].value == 0.0) && (modes[0].label == "INPUT_MODE_NULL"));
+        EXPECT_TRUE((modes[1].value == 1.0) && (modes[1].label == "INPUT_MODE_ANALOG"));
+        EXPECT_TRUE((modes[4].value == 4.0) && (modes[4].label == "INPUT_MODE_AVB"));
     }
 }
 

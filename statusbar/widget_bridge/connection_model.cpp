@@ -51,7 +51,8 @@ constexpr std::uint64_t AM824_MBLA_MASK = 0x0000'0000'0000'FF00ULL;
     }
     constexpr std::uint64_t apart = AM824_UT_BIT | AM824_DBS_MASK | AM824_MBLA_MASK;
     std::uint64_t const channels = am824_dbs(wanted);
-    return (wanted & AM824_UT_BIT) == 0 && (listed & ~apart) == (wanted & ~apart) && channels >= 1 && channels <= am824_dbs(listed);
+    return ((wanted & AM824_UT_BIT) == 0) && ((listed & ~apart) == (wanted & ~apart)) && (channels >= 1) &&
+        (channels <= am824_dbs(listed));
 }
 
 auto find_stream(std::vector<StreamEnd> const& streams, std::uint16_t const uid) -> StreamEnd const*
@@ -74,7 +75,7 @@ auto stream_end_of(std::uint16_t const index, DescriptorStream const& d) -> Stre
 
 void add_stream(EntityStreams& out, RawDescriptor const& raw)
 {
-    if (raw.type != DESCRIPTOR_STREAM_INPUT && raw.type != DESCRIPTOR_STREAM_OUTPUT) {
+    if ((raw.type != DESCRIPTOR_STREAM_INPUT) && (raw.type != DESCRIPTOR_STREAM_OUTPUT)) {
         return;
     }
     auto const d = load_stream_descriptor(make_const_span(raw.data));
@@ -128,8 +129,8 @@ auto broadcast_one(std::string message) -> ModelOutput
 /// The ACMP messages that answer, or time out, a CONNECT_RX or DISCONNECT_RX.
 [[nodiscard]] auto is_rx_connection_type(std::uint8_t const message_type) noexcept -> bool
 {
-    return message_type == ACMP_MESSAGE_TYPE_CONNECT_RX_RESPONSE || message_type == ACMP_MESSAGE_TYPE_DISCONNECT_RX_RESPONSE ||
-        message_type == ACMP_MESSAGE_TYPE_CONNECT_RX_COMMAND || message_type == ACMP_MESSAGE_TYPE_DISCONNECT_RX_COMMAND;
+    return (message_type == ACMP_MESSAGE_TYPE_CONNECT_RX_RESPONSE) || (message_type == ACMP_MESSAGE_TYPE_DISCONNECT_RX_RESPONSE) ||
+        (message_type == ACMP_MESSAGE_TYPE_CONNECT_RX_COMMAND) || (message_type == ACMP_MESSAGE_TYPE_DISCONNECT_RX_COMMAND);
 }
 
 auto stream_messages(Eui64 const& entity, EntityStreams const& streams) -> std::vector<std::string>
@@ -194,7 +195,7 @@ void write_stream_formats(JsonWriter& w, StreamEnd const& stream)
 auto stream_kind_of(std::uint64_t const format) noexcept -> StreamKind
 {
     auto const subtype = static_cast<std::uint8_t>(format >> 56);
-    if (subtype == avtp::AvtpSubtype::aaf || is_am824(format)) {
+    if ((subtype == avtp::AvtpSubtype::aaf) || is_am824(format)) {
         return StreamKind::audio;
     }
     return subtype == avtp::AvtpSubtype::crf ? StreamKind::clock : StreamKind::other;
@@ -319,7 +320,7 @@ auto ConnectionModel::refusal(ConnectionRequest const& request) const -> std::op
     }
     auto const* const input = find_input(request.listener);
     auto const* const output = find_output(request.talker);
-    if (input == nullptr || output == nullptr) {
+    if ((input == nullptr) || (output == nullptr)) {
         return "no such talker output or listener input";
     }
     if (stream_fit(*output, *input) == Fit::incompatible) {
@@ -375,21 +376,22 @@ auto ConnectionModel::observe(ControllerEvent const& event) -> ModelOutput
     if (auto const* removed = std::get_if<ConnectionRemovedEvent>(&event)) {
         return on_removed({removed->listener_entity_id, removed->listener_unique_id});
     }
-    if (auto const* rx = std::get_if<RxStateEvent>(&event); rx != nullptr && rx->status == ACMP_STATUS_SUCCESS && !rx->connected) {
+    if (auto const* rx = std::get_if<RxStateEvent>(&event);
+        (rx != nullptr) && (rx->status == ACMP_STATUS_SUCCESS) && (!rx->connected)) {
         return on_removed({rx->listener_entity_id, rx->listener_unique_id});
     }
     if (auto const* done = std::get_if<AcmpCommandCompletedEvent>(&event)) {
         return on_acmp_done(*done);
     }
     auto const* completed = std::get_if<CommandCompletedEvent>(&event);
-    return completed != nullptr && completed->command_type == AEM_COMMAND_SET_STREAM_FORMAT ? on_format_done(*completed)
-                                                                                            : ModelOutput{};
+    return (completed != nullptr) && (completed->command_type == AEM_COMMAND_SET_STREAM_FORMAT) ? on_format_done(*completed)
+                                                                                                : ModelOutput{};
 }
 
 auto ConnectionModel::on_added(Endpoint const& talker, Endpoint const& listener) -> ModelOutput
 {
     auto const it = connections_.find(listener);
-    if (it != connections_.end() && it->second == talker) {
+    if ((it != connections_.end()) && (it->second == talker)) {
         return {};
     }
     connections_[listener] = talker;
@@ -408,7 +410,7 @@ auto ConnectionModel::on_acmp_done(AcmpCommandCompletedEvent const& done) -> Mod
 {
     Endpoint const listener{done.listener_entity_id, done.listener_unique_id};
     auto const it = pending_.find(listener);
-    if (!is_rx_connection_type(done.message_type) || it == pending_.end() || it->second.step == Step::set_format) {
+    if ((!is_rx_connection_type(done.message_type)) || (it == pending_.end()) || (it->second.step == Step::set_format)) {
         return {};
     }
     std::string const why = done.timed_out ? std::string{"no answer"} : std::string{acmp_status_name(done.status)};
@@ -420,7 +422,7 @@ auto ConnectionModel::on_format_done(CommandCompletedEvent const& done) -> Model
     // A SET_STREAM_FORMAT answer names its stream; a lost one names
     // nothing, and is the one this model awaits from that entity.
     auto const it = std::ranges::find_if(
-        pending_, [&](auto const& kv) { return kv.first.entity == done.entity_id && kv.second.step == Step::set_format; });
+        pending_, [&](auto const& kv) { return (kv.first.entity == done.entity_id) && (kv.second.step == Step::set_format); });
     if (it == pending_.end()) {
         return {};
     }

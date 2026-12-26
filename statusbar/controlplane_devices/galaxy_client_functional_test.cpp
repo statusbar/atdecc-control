@@ -47,7 +47,7 @@ struct FakeGalaxy
         addr.sin_family = AF_INET;
         addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         addr.sin_port = 0;
-        if (::bind(listen_fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0 || ::listen(listen_fd, 1) != 0) {
+        if ((::bind(listen_fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) || (::listen(listen_fd, 1) != 0)) {
             ::close(listen_fd);
             listen_fd = -1;
             return false;
@@ -132,8 +132,8 @@ struct SilentDevice
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
         addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        if (listen_fd < 0 || ::bind(listen_fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0 ||
-            ::listen(listen_fd, 1) != 0) {
+        if ((listen_fd < 0) || (::bind(listen_fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) ||
+            (::listen(listen_fd, 1) != 0)) {
             return false;
         }
         socklen_t len = sizeof addr;
@@ -290,7 +290,7 @@ TEST(galaxy_client, liveness_any_received_byte_answers_the_ping)
     // The device answers (with anything): the ping is settled and the
     // quiet clock restarts from that receive.
     device.push("?{'/status/model_string': {}}\r\n");
-    for (int i = 0; i < 100 && lines == 0; ++i) {
+    for (int i = 0; (i < 100) && (lines == 0); ++i) {
         (void)client.poll_lines(20, consume);
     }
     EXPECT_EQ(lines, 1);

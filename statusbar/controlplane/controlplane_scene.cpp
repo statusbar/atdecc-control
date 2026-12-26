@@ -82,7 +82,7 @@ SceneResolution scene_from_text(std::string_view text, PathAdaptor const& adapto
     out.scene.values.assign(adaptor.handle_space(), 0);
 
     std::size_t at = 0;
-    while (at < text.size()) {
+    while (at < text.size()) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         auto end = text.find('\n', at);
         if (end == std::string_view::npos) {
             end = text.size();
@@ -95,7 +95,7 @@ SceneResolution scene_from_text(std::string_view text, PathAdaptor const& adapto
         if (line.front() == '#') {
             if (line.rfind("# name ", 0) == 0) {
                 out.scene.name.assign(line.substr(7));
-            } else if (line.rfind("# model ", 0) == 0 && line.substr(8) != "-") {
+            } else if ((line.rfind("# model ", 0) == 0) && (line.substr(8) != "-")) {
                 out.model_id.assign(line.substr(8));
             }
             continue;

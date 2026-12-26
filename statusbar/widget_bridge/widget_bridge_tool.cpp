@@ -236,7 +236,7 @@ auto bridge_config(Options const& o, http::StaticManifest const* site, WidgetLab
 /// the offline model is a GALAXY one. False when the routes do not register.
 auto register_scenes(OfflineState& state, WidgetBridge& bridge, std::optional<OfflineGalaxyScenes>& scenes) -> bool
 {
-    if (state.service == nullptr || !state.galaxy_ns.has_value()) {
+    if ((state.service == nullptr) || (!state.galaxy_ns.has_value())) {
         return true;
     }
     scenes.emplace(*state.galaxy_ns, state.galaxy_model->binding, *state.service, bridge);

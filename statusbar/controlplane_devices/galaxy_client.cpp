@@ -50,7 +50,7 @@ std::string ms_text(std::uint64_t ns)
 
 /// Non-blocking connect with a poll timeout; returns a connected fd or -1.
 int connect_with_timeout(addrinfo const* ai, unsigned timeout_ms, std::string& error)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     int fd = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
     if (fd < 0) {
         error = std::strerror(errno);
@@ -62,7 +62,7 @@ int connect_with_timeout(addrinfo const* ai, unsigned timeout_ms, std::string& e
         return -1;
     }
     int rc = ::connect(fd, ai->ai_addr, ai->ai_addrlen);
-    if (rc != 0 && errno != EINPROGRESS) {
+    if ((rc != 0) && (errno != EINPROGRESS)) {
         error = std::strerror(errno);
         ::close(fd);
         return -1;
@@ -77,7 +77,7 @@ int connect_with_timeout(addrinfo const* ai, unsigned timeout_ms, std::string& e
         }
         int so_error = 0;
         socklen_t len = sizeof so_error;
-        if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &len) != 0 || so_error != 0) {
+        if ((::getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &len) != 0) || (so_error != 0)) {
             error = std::strerror(so_error != 0 ? so_error : errno);
             ::close(fd);
             return -1;
@@ -185,7 +185,7 @@ int GalaxyClient::check_liveness(std::uint64_t now_ns, std::uint64_t quiet_ns, s
         error_ = "not connected";
         return -1;
     }
-    if (rx_since_check_ || !have_baseline_) {
+    if (rx_since_check_ || (!have_baseline_)) {
         // Anything received answers an outstanding ping too: the device is
         // alive, whatever it said.
         rx_since_check_ = false;
@@ -195,7 +195,7 @@ int GalaxyClient::check_liveness(std::uint64_t now_ns, std::uint64_t quiet_ns, s
         return 0;
     }
     if (ping_outstanding_) {
-        if (now_ns - ping_sent_ns_ >= reply_ns) {
+        if ((now_ns - ping_sent_ns_) >= reply_ns) {
             error_ = "no reply to liveness ping within " + ms_text(reply_ns) + " ms (nothing received for " +
                 ms_text(now_ns - last_rx_ns_) + " ms)";
             close();
@@ -203,7 +203,7 @@ int GalaxyClient::check_liveness(std::uint64_t now_ns, std::uint64_t quiet_ns, s
         }
         return 0;
     }
-    if (now_ns - last_rx_ns_ >= quiet_ns) {
+    if ((now_ns - last_rx_ns_) >= quiet_ns) {
         if (!send(ping)) {
             // A rebooted peer answers the first write with RST: the write
             // error (or the EOF on the next read) is the loss signal.

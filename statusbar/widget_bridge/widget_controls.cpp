@@ -146,7 +146,7 @@ auto project_control(DescriptorControl const& d) -> ControlProjection
 namespace {
 
 auto project_control_shape(DescriptorControl const& d) -> ControlProjection
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     ControlProjection out;
     auto const bits = unpack_control_value_type(d.control_value_type.get());
     out.value_type = bits.value_type;
@@ -184,13 +184,13 @@ auto project_control_shape(DescriptorControl const& d) -> ControlProjection
             // reachable values (0/1, or the AEM 0/255 mute-and-identify
             // convention, step == span) is a toggle; a handful of steps
             // (a mode, a slope, a delay type) is a select over the grid.
-            if (out.count == 1 && integral && out.step > 0.0 && out.maximum > out.minimum) {
+            if ((out.count == 1) && integral && (out.step > 0.0) && (out.maximum > out.minimum)) {
                 double const steps = (out.maximum - out.minimum) / out.step;
                 bool const exact = std::abs(steps - std::round(steps)) < 1e-9;
                 auto const states = exact ? std::llround(steps) + 1 : 0;
                 if (states == 2) {
                     out.kind = WidgetKind::toggle;
-                } else if (states >= 3 && states <= MAX_SELECT_STATES) {
+                } else if ((states >= 3) && (states <= MAX_SELECT_STATES)) {
                     out.kind = WidgetKind::select;
                     out.options.reserve(std::size_t(states));
                     for (long long i = 0; i < states; ++i) {
@@ -198,21 +198,21 @@ auto project_control_shape(DescriptorControl const& d) -> ControlProjection
                     }
                 }
             }
-            if (out.count == 1 && out.minimum == 0.0 && out.maximum == 1.0) {
+            if ((out.count == 1) && (out.minimum == 0.0) && (out.maximum == 1.0)) {
                 out.kind = WidgetKind::toggle;  // 0/1 even with a degenerate step
             }
             // The standard IDENTIFY control (Milan mandates one per
             // entity) is momentary, not a state: write max to wink the
             // device's LED and it self-resets per reset_time. Shape-typed
             // by control_type, so it wins over the toggle heuristic.
-            if (out.count == 1 && !out.read_only && d.control_type == CONTROL_TYPE_IDENTIFY) {
+            if ((out.count == 1) && (!out.read_only) && (d.control_type == CONTROL_TYPE_IDENTIFY)) {
                 out.kind = WidgetKind::identify;
             }
         }
         return out;
     }
 
-    if (is_selector_value_type(bits.value_type) && bits.value_type != CONTROL_SELECTOR_STRING) {
+    if (is_selector_value_type(bits.value_type) && (bits.value_type != CONTROL_SELECTOR_STRING)) {
         bool decoded = false;
         (void)dispatch_element_type(bits.value_type, [&]<typename T>() {
             auto const view = selector_view<T>(d);
@@ -279,7 +279,7 @@ auto project_control_shape(DescriptorControl const& d) -> ControlProjection
 
 auto encode_control_values(DescriptorControl const& d, std::span<double const> values)
     -> std::optional<statusbar::sg14::inplace_vector<std::uint8_t, 508>>
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     auto const bits = unpack_control_value_type(d.control_value_type.get());
     if (bits.read_only) {
         return std::nullopt;
@@ -293,13 +293,14 @@ auto encode_control_values(DescriptorControl const& d, std::span<double const> v
             return std::nullopt;
         }
         (void)dispatch_element_type(bits.value_type, [&]<typename T>() {
-            for (std::size_t i = 0; i < values.size(); ++i) {
+            for (std::size_t i = 0; i < values.size();
+                 ++i) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
                 auto const entry = linear_entry<T>(d, i);
                 if (!entry.has_value()) {
                     return;
                 }
                 double const v = values[i];
-                if (std::isnan(v) || v < double(entry->minimum()) || v > double(entry->maximum())) {
+                if (std::isnan(v) || (v < double(entry->minimum())) || (v > double(entry->maximum()))) {
                     return;
                 }
                 std::array<std::uint8_t, sizeof(T)> bytes{};
@@ -308,35 +309,36 @@ auto encode_control_values(DescriptorControl const& d, std::span<double const> v
                     out.push_back(b);
                 }
             }
-            ok = out.size() == values.size() * sizeof(T);
+            ok = out.size() == (values.size() * sizeof(T));
         });
         return ok ? std::optional{out} : std::nullopt;
     }
 
-    if (is_selector_value_type(bits.value_type) && bits.value_type != CONTROL_SELECTOR_STRING) {
+    if (is_selector_value_type(bits.value_type) && (bits.value_type != CONTROL_SELECTOR_STRING)) {
         if (values.size() != 1) {
             return std::nullopt;
         }
-        (void)dispatch_element_type(bits.value_type, [&]<typename T>() {
-            auto const view = selector_view<T>(d);
-            if (!view.has_value()) {
-                return;
-            }
-            double const v = values[0];
-            bool listed = false;
-            for (auto const option : view->options) {
-                listed = listed || double(option) == v;
-            }
-            if (!listed) {
-                return;
-            }
-            std::array<std::uint8_t, sizeof(T)> bytes{};
-            detail::encode_linear_field(T(v), bytes);
-            for (auto const b : bytes) {
-                out.push_back(b);
-            }
-            ok = true;
-        });
+        (void)dispatch_element_type(
+            bits.value_type, [&]<typename T>() {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+                auto const view = selector_view<T>(d);
+                if (!view.has_value()) {
+                    return;
+                }
+                double const v = values[0];
+                bool listed = false;
+                for (auto const option : view->options) {
+                    listed = listed || (double(option) == v);
+                }
+                if (!listed) {
+                    return;
+                }
+                std::array<std::uint8_t, sizeof(T)> bytes{};
+                detail::encode_linear_field(T(v), bytes);
+                for (auto const b : bytes) {
+                    out.push_back(b);
+                }
+                ok = true;
+            });
         return ok ? std::optional{out} : std::nullopt;
     }
 
@@ -344,7 +346,7 @@ auto encode_control_values(DescriptorControl const& d, std::span<double const> v
 }
 
 auto decode_control_values(DescriptorControl const& d, std::span<std::uint8_t const> body) -> std::optional<std::vector<double>>
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     auto const bits = unpack_control_value_type(d.control_value_type.get());
     std::vector<double> out;
     bool ok = false;
@@ -356,7 +358,7 @@ auto decode_control_values(DescriptorControl const& d, std::span<std::uint8_t co
     if (is_linear_value_type(bits.value_type)) {
         (void)dispatch_element_type(bits.value_type, [&]<typename T>() {
             std::size_t const n = d.number_of_values.get();
-            if (body.size() < n * sizeof(T)) {
+            if (body.size() < (n * sizeof(T))) {
                 return;
             }
             out.reserve(n);
@@ -370,7 +372,7 @@ auto decode_control_values(DescriptorControl const& d, std::span<std::uint8_t co
         return ok ? std::optional{std::move(out)} : std::nullopt;
     }
 
-    if (is_selector_value_type(bits.value_type) && bits.value_type != CONTROL_SELECTOR_STRING) {
+    if (is_selector_value_type(bits.value_type) && (bits.value_type != CONTROL_SELECTOR_STRING)) {
         (void)dispatch_element_type(bits.value_type, [&]<typename T>() {
             if (body.size() < sizeof(T)) {
                 return;
@@ -388,7 +390,7 @@ auto decode_control_values(DescriptorControl const& d, std::span<std::uint8_t co
         // number_of_values x element — the same shape as linear.
         (void)dispatch_array_element_type(bits.value_type, [&]<typename T>() {
             std::size_t const n = d.number_of_values.get();
-            if (body.size() < n * sizeof(T)) {
+            if (body.size() < (n * sizeof(T))) {
                 return;
             }
             out.reserve(n);
@@ -413,7 +415,7 @@ auto decode_linear_elements(std::uint16_t value_type, std::span<std::uint8_t con
     std::vector<double> out;
     bool ok = false;
     (void)dispatch_element_type(value_type, [&]<typename T>() {
-        if (bytes.size() % sizeof(T) != 0) {
+        if ((bytes.size() % sizeof(T)) != 0) {
             return;
         }
         std::size_t const n = bytes.size() / sizeof(T);
@@ -431,7 +433,7 @@ auto decode_linear_elements(std::uint16_t value_type, std::span<std::uint8_t con
 auto encode_linear_element(std::uint16_t value_type, double value)
     -> std::optional<statusbar::sg14::inplace_vector<std::uint8_t, 8>>
 {
-    if (!is_linear_value_type(value_type) || std::isnan(value)) {
+    if ((!is_linear_value_type(value_type)) || std::isnan(value)) {
         return std::nullopt;
     }
     statusbar::sg14::inplace_vector<std::uint8_t, 8> out;

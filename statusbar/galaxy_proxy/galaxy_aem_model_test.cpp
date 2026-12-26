@@ -134,7 +134,7 @@ TEST(galaxy_aem, meter_banks_per_model)
         std::memcpy(&c, d.bytes.data(), std::min(d.bytes.size(), sizeof c));
         auto name = std::string(c.object_name.as_string_view());
         auto values = std::uint16_t(c.number_of_values.get());
-        if (name == "Input Meters" || name == "Input Split Meters") {
+        if ((name == "Input Meters") || (name == "Input Split Meters")) {
             EXPECT_EQ(values, 4u);
             ++checked;
         } else if (name == "SIM Meters") {
@@ -204,7 +204,7 @@ TEST(galaxy_aem, control_value_blocks_carry_live_ranges)
     // device's describe metadata, not the authored placeholder.
     auto const& m = model();
     for (auto const& d : m.descriptors) {
-        if (d.descriptor_type != DESCRIPTOR_CONTROL || d.descriptor_index != 1) {
+        if ((d.descriptor_type != DESCRIPTOR_CONTROL) || (d.descriptor_index != 1)) {
             continue;
         }
         LinearValueEntry<float> entry;

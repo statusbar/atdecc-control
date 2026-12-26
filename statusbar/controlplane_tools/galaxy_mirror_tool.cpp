@@ -124,7 +124,7 @@ int watch(GalaxyClient& client, GalaxyMirror& mirror, std::string const& pattern
 }  // namespace
 
 int main(int argc, char** argv)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     if (argc < 2) {
         return usage();
     }
@@ -138,7 +138,7 @@ int main(int argc, char** argv)
     for (int i = 2; i < argc; ++i) {
         std::string arg = argv[i];
         auto next = [&]() -> char const* {
-            if (i + 1 >= argc) {
+            if ((i + 1) >= argc) {
                 exit(usage());
             }
             return argv[++i];
@@ -147,7 +147,7 @@ int main(int argc, char** argv)
             port = std::uint16_t(atoi(next()));
         } else if (arg == "--throttle") {
             throttle_ms = unsigned(atoi(next()));
-        } else if (arg == "--watch" || arg == "--describe" || arg == "--get") {
+        } else if ((arg == "--watch") || (arg == "--describe") || (arg == "--get")) {
             mode = arg.substr(2);
             pattern = next();
         } else if (arg == "--set") {

@@ -61,14 +61,14 @@ TEST(widget_bridge, decode_tolerates_padded_control_body)
     d.number_of_values = 1;
     std::array<uint8_t, 13> padded{0xFF};
     auto const values = decode_control_values(d, make_const_span(padded));
-    EXPECT_TRUE(values.has_value() && values->size() == 1 && (*values)[0] == 255.0);
+    EXPECT_TRUE(values.has_value() && (values->size() == 1) && ((*values)[0] == 255.0));
 
     d.number_of_values = 2;
     std::array<uint8_t, 1> short_body{0x01};
     EXPECT_TRUE(!decode_control_values(d, make_const_span(short_body)).has_value());
     std::array<uint8_t, 3> two_plus_pad{0x01, 0x02, 0x00};
     auto const two = decode_control_values(d, make_const_span(two_plus_pad));
-    EXPECT_TRUE(two.has_value() && two->size() == 2 && (*two)[0] == 1.0 && (*two)[1] == 2.0);
+    EXPECT_TRUE(two.has_value() && (two->size() == 2) && ((*two)[0] == 1.0) && ((*two)[1] == 2.0));
 }
 
 // A reading in whole numbers that its units make tenths (IEEE 1722.1-2021 7.3.3: a power of ten of
@@ -103,11 +103,11 @@ TEST(widget_bridge, a_reading_in_tenths_is_a_meter_with_its_multiplier_and_wheth
     auto const marked = project_control(not_known);
     EXPECT_TRUE(marked.unknown);
     // The bit says nothing else of the control: it is the same meter with the same numbers.
-    EXPECT_TRUE(marked.kind == WidgetKind::meter && marked.read_only && marked.current == shown.current);
+    EXPECT_TRUE((marked.kind == WidgetKind::meter) && marked.read_only && (marked.current == shown.current));
     // A value body is decoded for it as for any control.
     std::array<uint8_t, 4> const body{0x0D, 0x62, 0x0D, 0xCA};
     auto const values = decode_control_values(not_known, make_const_span(body));
-    EXPECT_TRUE(values.has_value() && *values == (std::vector<double>{3426.0, 3530.0}));
+    EXPECT_TRUE(values.has_value() && (*values == (std::vector<double>{3426.0, 3530.0})));
 }
 
 //

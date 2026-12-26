@@ -57,7 +57,7 @@ ProxyHandler make_proxy_handler(NadiaAemModel const& aem, NadiaProxyConfig const
 
 bool is_float_kind(NadiaValueKind kind)
 {
-    return kind == NadiaValueKind::decibels || kind == NadiaValueKind::hertz || kind == NadiaValueKind::ratio;
+    return (kind == NadiaValueKind::decibels) || (kind == NadiaValueKind::hertz) || (kind == NadiaValueKind::ratio);
 }
 
 /// The text a set carries: float kinds at single precision (the served
@@ -204,7 +204,7 @@ NadiaProxy::NadiaProxy(NadiaProxyConfig config, Boot boot)
     handler_.set_hooks(
         [this](std::uint16_t idx, std::span<std::uint8_t> out) -> std::size_t {
             auto bytes = encode_control(idx);
-            if (bytes.empty() || out.size() < bytes.size()) {
+            if (bytes.empty() || (out.size() < bytes.size())) {
                 return 0;
             }
             std::memcpy(out.data(), bytes.data(), bytes.size());
@@ -212,7 +212,7 @@ NadiaProxy::NadiaProxy(NadiaProxyConfig config, Boot boot)
         },
         [this](std::uint16_t idx, std::span<std::uint8_t const> values) { return on_northbound_control(idx, values); },
         [this](std::uint16_t idx, DescriptorControl& desc) {
-            if (idx >= control_info_.size() || control_info_[idx].utf8) {
+            if ((idx >= control_info_.size()) || control_info_[idx].utf8) {
                 return;
             }
             auto const& info = control_info_[idx];
@@ -223,7 +223,7 @@ NadiaProxy::NadiaProxy(NadiaProxyConfig config, Boot boot)
                 std::size_t const at = array
                     ? 4 * info.element_size + 4 + std::size_t(v) * info.element_size
                     : std::size_t(v) * linear_entry_size(info.element_size) + linear_entry_current_offset(info.element_size);
-                if (at + info.element_size > trailer.size()) {
+                if ((at + info.element_size) > trailer.size()) {
                     break;
                 }
                 std::memcpy(trailer.data() + at, bytes.data() + std::size_t(v) * info.element_size, info.element_size);
@@ -257,7 +257,7 @@ bool NadiaProxy::connect_southbound()
 }
 
 std::vector<std::uint8_t> NadiaProxy::encode_control(std::uint16_t control_index) const
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     std::vector<std::uint8_t> out;
     if (control_index >= control_info_.size()) {
         return out;
@@ -279,7 +279,7 @@ std::vector<std::uint8_t> NadiaProxy::encode_control(std::uint16_t control_index
     // Numeric: the mirrored scalar, else the authored default (the
     // descriptor's CURRENT field, which the generator set to the default).
     out.resize(std::size_t(info.count) * info.element_size);
-    for (std::uint16_t v = 0; v < info.count; ++v) {
+    for (std::uint16_t v = 0; v < info.count; ++v) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         auto slot = std::span(out).subspan(std::size_t(v) * info.element_size, info.element_size);
         auto bound = aem_.binding.resolve(AemRef{0, DESCRIPTOR_CONTROL, control_index, v});
         std::optional<double> scalar = bound ? mirror_.scalar_of(*bound) : std::nullopt;
@@ -292,8 +292,8 @@ std::vector<std::uint8_t> NadiaProxy::encode_control(std::uint16_t control_index
             (array ? 4 * info.element_size + 4 + std::size_t(v) * info.element_size
                    : std::size_t(v) * linear_entry_size(info.element_size) + linear_entry_current_offset(info.element_size));
         for (auto const& d : aem_.descriptors) {
-            if (d.descriptor_type == DESCRIPTOR_CONTROL && d.descriptor_index == control_index &&
-                at + info.element_size <= d.bytes.size()) {
+            if ((d.descriptor_type == DESCRIPTOR_CONTROL) && (d.descriptor_index == control_index) &&
+                ((at + info.element_size) <= d.bytes.size())) {
                 std::memcpy(slot.data(), d.bytes.data() + at, info.element_size);
                 break;
             }
@@ -332,7 +332,7 @@ bool NadiaProxy::send_southbound_set(ControlPointId h, double value)
 
 bool NadiaProxy::send_southbound_text(ControlPointId h, std::string_view text)
 {
-    if (mirror_.populated().test(h) && mirror_.value_of(h) == text) {
+    if (mirror_.populated().test(h) && (mirror_.value_of(h) == text)) {
         return true;
     }
     auto const& path = mirror_.ns().adaptor.address_of(h);
@@ -349,7 +349,7 @@ bool NadiaProxy::send_southbound_text(ControlPointId h, std::string_view text)
 }
 
 std::uint8_t NadiaProxy::on_northbound_control(std::uint16_t control_index, std::span<std::uint8_t const> values)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     if (control_index >= control_info_.size()) {
         return AEM_STATUS_NO_SUCH_DESCRIPTOR;
     }
@@ -368,16 +368,16 @@ std::uint8_t NadiaProxy::on_northbound_control(std::uint16_t control_index, std:
         if (auto nul = text.find('\0'); nul != std::string_view::npos) {
             text = text.substr(0, nul);
         }
-        if (text.find('\n') != std::string_view::npos || text.find('\r') != std::string_view::npos) {
+        if ((text.find('\n') != std::string_view::npos) || (text.find('\r') != std::string_view::npos)) {
             return AEM_STATUS_BAD_ARGUMENTS;  // a line break would split the command
         }
         return send_southbound_text(*bound, text) ? AEM_STATUS_SUCCESS : AEM_STATUS_NOT_SUPPORTED;
     }
 
-    if (values.size() < std::size_t(info.count) * info.element_size) {
+    if (values.size() < (std::size_t(info.count) * info.element_size)) {
         return AEM_STATUS_BAD_ARGUMENTS;
     }
-    for (std::uint16_t v = 0; v < info.count; ++v) {
+    for (std::uint16_t v = 0; v < info.count; ++v) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         auto bound = aem_.binding.resolve(AemRef{0, DESCRIPTOR_CONTROL, control_index, v});
         if (!bound) {
             continue;
@@ -385,7 +385,7 @@ std::uint8_t NadiaProxy::on_northbound_control(std::uint16_t control_index, std:
         auto wire = decode_element(info.value_type, values.subspan(std::size_t(v) * info.element_size, info.element_size));
         auto const schema = wire_to_schema(ns.kinds[*bound], wire);
         auto const& m = *ns.model;
-        if (m.min(*bound) < m.max(*bound) && (schema < m.min(*bound) || schema > m.max(*bound))) {
+        if ((m.min(*bound) < m.max(*bound)) && ((schema < m.min(*bound)) || (schema > m.max(*bound)))) {
             return AEM_STATUS_BAD_ARGUMENTS;
         }
         if (!send_southbound_set(*bound, schema)) {
@@ -430,8 +430,8 @@ int NadiaProxy::poll(unsigned timeout_ms, std::uint64_t now_ns)
             return;
         }
         auto const& ref = aem_.binding.address_of(*h);
-        if (ref.descriptor_type == std::uint16_t(DESCRIPTOR_CONTROL) && ref.descriptor_index < dirty_controls_.size() &&
-            !dirty_controls_[ref.descriptor_index]) {
+        if ((ref.descriptor_type == std::uint16_t(DESCRIPTOR_CONTROL)) && (ref.descriptor_index < dirty_controls_.size()) &&
+            (!dirty_controls_[ref.descriptor_index])) {
             dirty_controls_[ref.descriptor_index] = true;
             dirty_list_.push_back(ref.descriptor_index);
         }

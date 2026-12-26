@@ -56,8 +56,8 @@ struct FakeGalaxy
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
         addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        if (listen_fd < 0 || ::bind(listen_fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0 ||
-            ::listen(listen_fd, 1) != 0) {
+        if ((listen_fd < 0) || (::bind(listen_fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) ||
+            (::listen(listen_fd, 1) != 0)) {
             return false;
         }
         socklen_t len = sizeof addr;
@@ -105,7 +105,7 @@ struct FakeGalaxy
             return;
         }
         auto eq = line.find('=');
-        if (line[0] == '/' && eq != std::string::npos) {
+        if ((line[0] == '/') && (eq != std::string::npos)) {
             {
                 std::lock_guard lock(mutex);
                 received_sets.push_back(line);
@@ -232,7 +232,7 @@ TEST(galaxy_proxy, loopback_mirror_both_directions)
     // mirror and re-applies without a second southbound set. (The mirror
     // reports the point immediately — the optimistic local echo — so wait
     // on the fake's receipt, not on reported().)
-    for (int i = 0; i < 50 && !contains(fake.sets(), "/processing/input/1/gain='-6.5'"); ++i) {
+    for (int i = 0; (i < 50) && (!contains(fake.sets(), "/processing/input/1/gain='-6.5'")); ++i) {
         proxy.poll(100, now++);
     }
     EXPECT_TRUE(contains(fake.sets(), "/processing/input/1/gain='-6.5'"));
@@ -254,7 +254,7 @@ TEST(galaxy_proxy, loopback_mirror_both_directions)
     nanoavb::DescriptorId mute_id{{0, DESCRIPTOR_CONTROL, mute_ref.descriptor_index}, 0};
     std::uint8_t off[1] = {0};  // schema default is muted; 0 = unmute
     EXPECT_EQ(proxy.handler().on_set_descriptor_value(AEM_COMMAND_SET_CONTROL, mute_id, off), AEM_STATUS_SUCCESS);
-    for (int i = 0; i < 50 && !contains(fake.sets(), "/processing/input/1/mute='false'"); ++i) {
+    for (int i = 0; (i < 50) && (!contains(fake.sets(), "/processing/input/1/mute='false'")); ++i) {
         proxy.poll(100, now++);
     }
     EXPECT_TRUE(contains(fake.sets(), "/processing/input/1/mute='false'"));
@@ -275,7 +275,7 @@ TEST(galaxy_proxy, loopback_mirror_both_directions)
     EXPECT_EQ(meter_ref.descriptor_type, std::uint16_t(DESCRIPTOR_CONTROL));
     fake.push("/status/meter/input/1='-26.5'");
     fake.push("/status/meter/input/2='-40'");
-    for (int i = 0; i < 50 && !proxy.mirror().reported().test(*meter1); ++i) {
+    for (int i = 0; (i < 50) && (!proxy.mirror().reported().test(*meter1)); ++i) {
         proxy.poll(100, now++);
     }
     proxy.poll(50, now++);
@@ -308,7 +308,7 @@ TEST(galaxy_proxy, loopback_mirror_both_directions)
         id16.assign(b.begin(), b.end());
     }
     EXPECT_EQ(proxy.handler().on_set_descriptor_value(AEM_COMMAND_SET_CONTROL, snap_id, id16), AEM_STATUS_SUCCESS);
-    for (int i = 0; i < 20 && !contains(fake.sets(), ":recall_snapshot 3"); ++i) {
+    for (int i = 0; (i < 20) && (!contains(fake.sets(), ":recall_snapshot 3")); ++i) {
         proxy.poll(50, now++);
     }
     EXPECT_TRUE(contains(fake.sets(), ":recall_snapshot 3"));
@@ -316,7 +316,7 @@ TEST(galaxy_proxy, loopback_mirror_both_directions)
     // ---- southbound (Compass-side) change -> served value -----------
     fake.push("/processing/input/2/gain='-12'");
     auto gain2 = proxy.ns().adaptor.resolve("/processing/input/2/gain");
-    for (int i = 0; i < 50 && !proxy.mirror().reported().test(*gain2); ++i) {
+    for (int i = 0; (i < 50) && (!proxy.mirror().reported().test(*gain2)); ++i) {
         proxy.poll(100, now++);
     }
     EXPECT_TRUE(proxy.mirror().value_of(*gain2) == "-12");
@@ -355,7 +355,7 @@ TEST(galaxy_proxy, loopback_mirror_both_directions)
     matrix_body.insert(matrix_body.end(), cell.begin(), cell.end());
     auto matrix_status = proxy.handler().on_set_descriptor_value(AEM_COMMAND_SET_MATRIX, matrix_id, matrix_body);
     EXPECT_EQ(matrix_status, AEM_STATUS_SUCCESS);
-    for (int i = 0; i < 20 && !contains(fake.sets(), "/processing/matrix/3/5/gain='-3'"); ++i) {
+    for (int i = 0; (i < 20) && (!contains(fake.sets(), "/processing/matrix/3/5/gain='-3'")); ++i) {
         proxy.poll(50, now++);
     }
     EXPECT_TRUE(contains(fake.sets(), "/processing/matrix/3/5/gain='-3'"));
@@ -371,7 +371,7 @@ TEST(galaxy_proxy, loopback_mirror_both_directions)
         auto const sets_before_cross = proxy.southbound_set_count();
 
         fake.push("/processing/matrix/7/2/delay='4800'");
-        for (int i = 0; i < 50 && !proxy.mirror().reported().test(*cross); ++i) {
+        for (int i = 0; (i < 50) && (!proxy.mirror().reported().test(*cross)); ++i) {
             proxy.poll(100, now++);
         }
         proxy.poll(50, now++);
@@ -407,7 +407,7 @@ TEST(galaxy_proxy, loopback_mirror_both_directions)
     EXPECT_EQ(
         proxy.handler().on_set_descriptor_value(AEM_COMMAND_SET_SIGNAL_SELECTOR, sel_id, make_const_span(avb_source)),
         AEM_STATUS_SUCCESS);
-    for (int i = 0; i < 20 && !contains(fake.sets(), "/device/input/1/mode='4'"); ++i) {
+    for (int i = 0; (i < 20) && (!contains(fake.sets(), "/device/input/1/mode='4'")); ++i) {
         proxy.poll(50, now++);
     }
     EXPECT_TRUE(contains(fake.sets(), "/device/input/1/mode='4'"));
@@ -425,7 +425,7 @@ TEST(galaxy_proxy, loopback_mirror_both_directions)
     auto const sel_sets_before = proxy.southbound_set_count();
     fake.push("/device/input/2/mode='2'");
     auto mode2 = proxy.ns().adaptor.resolve("/device/input/2/mode");
-    for (int i = 0; i < 50 && !proxy.mirror().reported().test(*mode2); ++i) {
+    for (int i = 0; (i < 50) && (!proxy.mirror().reported().test(*mode2)); ++i) {
         proxy.poll(100, now++);
     }
     proxy.poll(50, now++);
@@ -466,14 +466,14 @@ TEST(galaxy_proxy, toggle_without_device_echo_reaches_southbound)
     nanoavb::DescriptorId id{{0, DESCRIPTOR_CONTROL, ref.descriptor_index}, 0};
 
     // Wait for the fake's accept before pushing (push writes to conn_fd).
-    for (int i = 0; i < 100 && fake.conn_fd < 0; ++i) {
+    for (int i = 0; (i < 100) && (fake.conn_fd < 0); ++i) {
         proxy.poll(20, now++);
     }
     EXPECT_TRUE(fake.conn_fd >= 0);
 
     // The startup dump reported unmuted; after that the device goes quiet.
     fake.push("/processing/input/2/mute='false'");
-    for (int i = 0; i < 50 && !proxy.mirror().reported().test(*mute); ++i) {
+    for (int i = 0; (i < 50) && (!proxy.mirror().reported().test(*mute)); ++i) {
         proxy.poll(100, now++);
     }
     EXPECT_TRUE(proxy.mirror().reported().test(*mute));
@@ -481,7 +481,7 @@ TEST(galaxy_proxy, toggle_without_device_echo_reaches_southbound)
 
     std::uint8_t on[1] = {255};
     EXPECT_EQ(proxy.handler().on_set_descriptor_value(AEM_COMMAND_SET_CONTROL, id, on), AEM_STATUS_SUCCESS);
-    for (int i = 0; i < 20 && !contains(fake.sets(), "/processing/input/2/mute='true'"); ++i) {
+    for (int i = 0; (i < 20) && (!contains(fake.sets(), "/processing/input/2/mute='true'")); ++i) {
         proxy.poll(50, now++);
     }
     EXPECT_TRUE(contains(fake.sets(), "/processing/input/2/mute='true'"));
@@ -489,7 +489,7 @@ TEST(galaxy_proxy, toggle_without_device_echo_reaches_southbound)
     // No echo arrived; the unmute must still go southbound.
     std::uint8_t off[1] = {0};
     EXPECT_EQ(proxy.handler().on_set_descriptor_value(AEM_COMMAND_SET_CONTROL, id, off), AEM_STATUS_SUCCESS);
-    for (int i = 0; i < 20 && !contains(fake.sets(), "/processing/input/2/mute='false'"); ++i) {
+    for (int i = 0; (i < 20) && (!contains(fake.sets(), "/processing/input/2/mute='false'")); ++i) {
         proxy.poll(50, now++);
     }
     EXPECT_TRUE(contains(fake.sets(), "/processing/input/2/mute='false'"));
@@ -522,7 +522,7 @@ TEST(galaxy_proxy, silent_device_is_detected_and_reconnect_requests_state_again)
     constexpr std::uint64_t MS = 1'000'000;
     std::uint64_t now = 1000 * MS;
 
-    for (int i = 0; i < 100 && fake.command_count("/processing/.*") == 0; ++i) {
+    for (int i = 0; (i < 100) && (fake.command_count("/processing/.*") == 0); ++i) {
         proxy.poll(20, now);
     }
     EXPECT_EQ(fake.command_count("/processing/.*"), 1u);
@@ -548,7 +548,7 @@ TEST(galaxy_proxy, silent_device_is_detected_and_reconnect_requests_state_again)
     EXPECT_TRUE(proxy.connect_southbound());
     // The startup burst is the gets followed by the subscribes; wait for the
     // subscribe, which the fake's reader sees last.
-    for (int i = 0; i < 100 && fake.command_count("+/processing/.* 100") < 2; ++i) {
+    for (int i = 0; (i < 100) && (fake.command_count("+/processing/.* 100") < 2); ++i) {
         proxy.poll(20, now);
     }
     EXPECT_EQ(fake.command_count("/processing/.*"), 2u);
@@ -564,7 +564,7 @@ TEST(galaxy_proxy, silent_device_is_detected_and_reconnect_requests_state_again)
     fake.wait_for_command("?/status/model_string", 2);
     fake.push("/processing/input/1/gain='-3.5'");
     auto gain = proxy.ns().adaptor.resolve("/processing/input/1/gain");
-    for (int i = 0; i < 50 && !proxy.mirror().reported().test(*gain); ++i) {
+    for (int i = 0; (i < 50) && (!proxy.mirror().reported().test(*gain)); ++i) {
         proxy.poll(20, now);
     }
     EXPECT_TRUE(proxy.mirror().reported().test(*gain));

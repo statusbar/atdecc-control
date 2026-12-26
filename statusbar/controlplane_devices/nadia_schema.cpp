@@ -413,26 +413,26 @@ std::optional<ControlPointId> NadiaNamespace::resolve_name(std::string_view frie
 }
 
 std::optional<double> nadia_scalar_of(NadiaValueKind kind, double floor, std::string_view value)
-{
-    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front()))) {
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+    while ((!value.empty()) && std::isspace(static_cast<unsigned char>(value.front()))) {
         value.remove_prefix(1);
     }
-    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back()))) {
+    while ((!value.empty()) && std::isspace(static_cast<unsigned char>(value.back()))) {
         value.remove_suffix(1);
     }
-    if (value.empty() || kind == NadiaValueKind::text) {
+    if (value.empty() || (kind == NadiaValueKind::text)) {
         return std::nullopt;
     }
     if (kind == NadiaValueKind::boolean) {
-        if (value == "true" || value == "True" || value == "1") {
+        if ((value == "true") || (value == "True") || (value == "1")) {
             return 1.0;
         }
-        if (value == "false" || value == "False" || value == "0") {
+        if ((value == "false") || (value == "False") || (value == "0")) {
             return 0.0;
         }
         return std::nullopt;
     }
-    if (value == "-inf" || value == "-Inf" || value == "-INF") {
+    if ((value == "-inf") || (value == "-Inf") || (value == "-INF")) {
         return floor;
     }
     std::string text(value);

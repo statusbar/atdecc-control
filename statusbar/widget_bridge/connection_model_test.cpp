@@ -180,7 +180,7 @@ TEST(connection_model, a_removal_or_a_listener_that_is_not_connected_unconnects_
     (void)model.observe(added(0, 0));
     (void)model.observe(added(1, 2));
     auto const removed = model.observe(ConnectionRemovedEvent{.listener_entity_id = LISTENER, .listener_unique_id = 0});
-    EXPECT_TRUE(removed.messages.size() == 1U && contains(removed.messages[0].message, R"("op":"unconnected")"));
+    EXPECT_TRUE((removed.messages.size() == 1U) && contains(removed.messages[0].message, R"("op":"unconnected")"));
     auto const rx = model.observe(RxStateEvent{
         .listener_entity_id = LISTENER,
         .listener_unique_id = 2,
@@ -202,14 +202,14 @@ TEST(connection_model, a_compatible_pair_is_connected_and_the_browser_answered)
     auto const sent = model.connect(request(1, 2, "crf"));
     EXPECT_EQ(sent.actions.size(), 1U);
     EXPECT_TRUE(sent.actions[0].kind == ControllerActionKind::ConnectStream);
-    EXPECT_TRUE(sent.actions[0].request.talker_unique_id == 1 && sent.actions[0].request.listener_unique_id == 2);
+    EXPECT_TRUE((sent.actions[0].request.talker_unique_id == 1) && (sent.actions[0].request.listener_unique_id == 2));
     // A probe's GET_RX_STATE answer for the same input is not the answer to this request.
     EXPECT_TRUE(
         model.observe(acmp_done(ACMP_MESSAGE_TYPE_GET_RX_STATE_RESPONSE, ACMP_STATUS_SUCCESS, 2)).messages.empty() &&
         model.busy(Endpoint{LISTENER, 2}));
     auto const answer = model.observe(acmp_done(ACMP_MESSAGE_TYPE_CONNECT_RX_RESPONSE, ACMP_STATUS_SUCCESS, 2));
-    EXPECT_TRUE(answer.messages.size() == 1U && answer.messages[0].slot == std::optional<std::size_t>{SLOT});
-    EXPECT_TRUE(contains(answer.messages[0].message, R"("req":"crf","ok":true)") && !model.busy(Endpoint{LISTENER, 2}));
+    EXPECT_TRUE((answer.messages.size() == 1U) && (answer.messages[0].slot == std::optional<std::size_t>{SLOT}));
+    EXPECT_TRUE(contains(answer.messages[0].message, R"("req":"crf","ok":true)") && (!model.busy(Endpoint{LISTENER, 2})));
 }
 
 // A listener input that lists the talker's format but has another set gets
@@ -218,11 +218,11 @@ TEST(connection_model, a_listener_is_set_to_the_talkers_format_before_it_is_conn
 {
     auto model = model_with_two_entities();
     auto const sent = model.connect(request(0, 0));
-    EXPECT_TRUE(sent.actions.size() == 1U && sent.actions[0].kind == ControllerActionKind::SetStreamFormat);
-    EXPECT_TRUE(sent.actions[0].request.stream_format == AM824_8 && sent.actions[0].request.desc_index == 0);
+    EXPECT_TRUE((sent.actions.size() == 1U) && (sent.actions[0].kind == ControllerActionKind::SetStreamFormat));
+    EXPECT_TRUE((sent.actions[0].request.stream_format == AM824_8) && (sent.actions[0].request.desc_index == 0));
     EXPECT_TRUE(model.observe(acmp_done(ACMP_MESSAGE_TYPE_GET_RX_STATE_RESPONSE, ACMP_STATUS_SUCCESS, 0)).messages.empty());
     auto const next = model.observe(format_answered(AEM_STATUS_SUCCESS));
-    EXPECT_TRUE(next.actions.size() == 1U && next.actions[0].kind == ControllerActionKind::ConnectStream);
+    EXPECT_TRUE((next.actions.size() == 1U) && (next.actions[0].kind == ControllerActionKind::ConnectStream));
 }
 
 // A listener that refuses the format ends the request with the reason.
@@ -231,7 +231,7 @@ TEST(connection_model, a_refused_format_ends_the_request)
     auto model = model_with_two_entities();
     (void)model.connect(request(0, 0));
     auto const answer = model.observe(format_answered(AEM_STATUS_NOT_SUPPORTED));
-    EXPECT_TRUE(answer.actions.empty() && answer.messages.size() == 1U);
+    EXPECT_TRUE(answer.actions.empty() && (answer.messages.size() == 1U));
     EXPECT_TRUE(contains(answer.messages[0].message, R"("ok":false)"));
     EXPECT_FALSE(model.busy(Endpoint{LISTENER, 0}));
 }
@@ -258,8 +258,8 @@ TEST(connection_model, a_disconnect_goes_to_the_known_talker_and_a_timeout_is_re
     (void)model.observe(added(1, 2));
     auto const sent =
         model.disconnect(ConnectionRequest{.slot = SLOT, .req = "d", .talker = {}, .listener = Endpoint{LISTENER, 2}});
-    EXPECT_TRUE(sent.actions.size() == 1U && sent.actions[0].kind == ControllerActionKind::DisconnectStream);
-    EXPECT_TRUE(sent.actions[0].request.talker_entity_id == TALKER && sent.actions[0].request.talker_unique_id == 1);
+    EXPECT_TRUE((sent.actions.size() == 1U) && (sent.actions[0].kind == ControllerActionKind::DisconnectStream));
+    EXPECT_TRUE((sent.actions[0].request.talker_entity_id == TALKER) && (sent.actions[0].request.talker_unique_id == 1));
     auto const answer = model.observe(acmp_done(ACMP_MESSAGE_TYPE_DISCONNECT_RX_COMMAND, 0, 2, true));
     EXPECT_TRUE(contains(answer.messages[0].message, R"("ok":false,"text":"no answer")"));
 }

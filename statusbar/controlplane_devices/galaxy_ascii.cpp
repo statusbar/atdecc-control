@@ -35,7 +35,7 @@ std::string galaxy_unsubscribe(std::string_view path_or_pattern)
 }
 
 GalaxyParsedLine parse_galaxy_line(std::string_view line)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     GalaxyParsedLine out;
     if (line.empty()) {
         out.kind = GalaxyLineKind::empty;
@@ -45,7 +45,7 @@ GalaxyParsedLine parse_galaxy_line(std::string_view line)
         out.kind = GalaxyLineKind::describe;
         return out;
     }
-    if (line.front() != '/' && line.front() != '@') {
+    if ((line.front() != '/') && (line.front() != '@')) {
         out.kind = GalaxyLineKind::other;
         return out;
     }
@@ -59,7 +59,7 @@ GalaxyParsedLine parse_galaxy_line(std::string_view line)
     auto value = line.substr(eq + 1);
     // Values arrive single-quoted; strip the outer quotes but leave the
     // interior untouched (embedded double quotes are data).
-    if (value.size() >= 2 && value.front() == '\'' && value.back() == '\'') {
+    if ((value.size() >= 2) && (value.front() == '\'') && (value.back() == '\'')) {
         value = value.substr(1, value.size() - 2);
     }
     out.value = value;
