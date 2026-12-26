@@ -142,6 +142,76 @@ double schema_to_wire_value(GalaxyNamespace const& ns, ControlPointId h, double 
     return schema;
 }
 
+/// The matrix cell that item @p i of the write's region lands on, walking
+/// the region in the write's direction (Table 7-146).
+std::uint16_t matrix_cell_of(nanoavb::DescriptorStorageHandler::MatrixWrite const& w, std::size_t i)
+{
+    std::uint16_t col, row;
+    if (w.direction == 0) {
+        col = std::uint16_t(w.region.column + (i % w.region.width));
+        row = std::uint16_t(w.region.row + (i / w.region.width));
+    } else {
+        row = std::uint16_t(w.region.row + (i % w.region.height));
+        col = std::uint16_t(w.region.column + (i / w.region.height));
+    }
+    return std::uint16_t(row * MATRIX_WIDTH + col);
+}
+
+/// Value number @p value_at of the write, decoded; with rep the values
+/// repeat, so the number wraps at the write's value count.
+double matrix_value_at(nanoavb::DescriptorStorageHandler::MatrixWrite const& w, std::size_t value_at)
+{
+    auto value_type = std::uint16_t(w.elem_size == 4 ? CONTROL_LINEAR_FLOAT : CONTROL_LINEAR_UINT8);
+    return decode_element(value_type, w.values.subspan((w.rep ? value_at % w.value_count : value_at) * w.elem_size, w.elem_size));
+}
+
+/// Appends @p value to @p body, most significant octet first.
+void append_be16(std::vector<std::uint8_t>& body, std::uint16_t value)
+{
+    body.push_back(std::uint8_t(value >> 8));
+    body.push_back(std::uint8_t(value & 0xFF));
+}
+
+/// A command body with room for @p capacity octets that opens with a
+/// descriptor's type and index.
+std::vector<std::uint8_t> descriptor_body(std::uint16_t descriptor_type, std::uint16_t descriptor_index, std::size_t capacity)
+{
+    std::vector<std::uint8_t> body;
+    body.reserve(capacity);
+    append_be16(body, descriptor_type);
+    append_be16(body, descriptor_index);
+    return body;
+}
+
+/// The SET_SIGNAL_SELECTOR body that selects @p source on selector
+/// @p selector_index: the AemSignalSelectorPayload form (type, index,
+/// triple, reserved).
+std::vector<std::uint8_t> signal_selector_body(std::uint16_t selector_index, SignalSource const& source)
+{
+    auto body = descriptor_body(DESCRIPTOR_SIGNAL_SELECTOR, selector_index, 12);
+    auto const triple = make_const_span(source);
+    body.insert(body.end(), triple.begin(), triple.end());
+    append_be16(body, 0);  // reserved
+    return body;
+}
+
+/// The source that the device's mirrored input mode selects on selector
+/// @p selector_index; nullopt when the selector is bound to no point, or
+/// the mode is one the model does not map.
+std::optional<SignalSource> mirrored_selector_source(
+    controlplane::AemBinding const& binding, controlplane_devices::GalaxyMirror const& mirror, std::uint16_t selector_index)
+{
+    auto const bound = binding.resolve(AemRef{0, DESCRIPTOR_SIGNAL_SELECTOR, selector_index, 0});
+    if (!bound) {
+        return std::nullopt;
+    }
+    auto const mode = mirrored_value(mirror, *bound);
+    if ((mode < 0.0) || (mode >= double(GALAXY_INPUT_MODE_COUNT))) {
+        return std::nullopt;
+    }
+    return galaxy_input_mode_source(std::uint16_t(mode));
+}
+
 }  // namespace
 
 struct GalaxyProxy::Boot
@@ -316,7 +386,7 @@ std::uint8_t GalaxyProxy::on_northbound_control(std::uint16_t control_index, std
 }
 
 std::uint8_t GalaxyProxy::on_northbound_matrix(std::uint16_t matrix_index, nanoavb::DescriptorStorageHandler::MatrixWrite const& w)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+{
     if (applying_southbound_) {
         return AEM_STATUS_SUCCESS;  // self-apply of mirrored device state
     }
@@ -325,26 +395,15 @@ std::uint8_t GalaxyProxy::on_northbound_matrix(std::uint16_t matrix_index, nanoa
     }
     // Walk the region in `direction` order (Table 7-146), skipping
     // item_offset cells; with rep the values repeat to fill the region.
-    auto value_type = std::uint16_t(w.elem_size == 4 ? CONTROL_LINEAR_FLOAT : CONTROL_LINEAR_UINT8);
     std::size_t total = std::size_t(w.region.width) * w.region.height;
     std::size_t value_at = 0;
-    for (std::size_t i = w.item_offset; i < total; ++i) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+    for (std::size_t i = w.item_offset; i < total; ++i) {
         if ((!w.rep) && (value_at >= w.value_count)) {
             break;
         }
-        std::uint16_t col, row;
-        if (w.direction == 0) {
-            col = std::uint16_t(w.region.column + (i % w.region.width));
-            row = std::uint16_t(w.region.row + (i / w.region.width));
-        } else {
-            row = std::uint16_t(w.region.row + (i % w.region.height));
-            col = std::uint16_t(w.region.column + (i / w.region.height));
-        }
-        auto wire =
-            decode_element(value_type, w.values.subspan((w.rep ? value_at % w.value_count : value_at) * w.elem_size, w.elem_size));
+        auto wire = matrix_value_at(w, value_at);
         ++value_at;
-
-        auto bound = aem_.binding.resolve(AemRef{0, DESCRIPTOR_MATRIX, matrix_index, std::uint16_t(row * MATRIX_WIDTH + col)});
+        auto bound = aem_.binding.resolve(AemRef{0, DESCRIPTOR_MATRIX, matrix_index, matrix_cell_of(w, i)});
         if (!bound) {
             return AEM_STATUS_BAD_ARGUMENTS;
         }
@@ -377,36 +436,20 @@ std::uint8_t GalaxyProxy::on_northbound_selector(std::uint16_t selector_index, S
 }
 
 void GalaxyProxy::apply_southbound_selector(std::uint16_t selector_index)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
-    auto const bound = aem_.binding.resolve(AemRef{0, DESCRIPTOR_SIGNAL_SELECTOR, selector_index, 0});
-    if (!bound) {
-        return;
+{
+    auto const source = mirrored_selector_source(aem_.binding, mirror_, selector_index);
+    if (!source) {
+        return;  // unbound, or unmapped device state: leave the served selector alone
     }
-    auto const mode = mirrored_value(mirror_, *bound);
-    if ((mode < 0.0) || (mode >= double(GALAXY_INPUT_MODE_COUNT))) {
-        return;  // unmapped device state; leave the served selector alone
-    }
-    auto const source = galaxy_input_mode_source(std::uint16_t(mode));
-
     applying_southbound_ = true;
     if (running()) {
-        // Store + unsolicited fan-out, exactly as a controller's SET would:
-        // the AemSignalSelectorPayload shape (type, index, triple, reserved).
-        std::vector<std::uint8_t> body;
-        body.reserve(12);
-        body.push_back(std::uint8_t(DESCRIPTOR_SIGNAL_SELECTOR >> 8));
-        body.push_back(std::uint8_t(DESCRIPTOR_SIGNAL_SELECTOR & 0xFF));
-        body.push_back(std::uint8_t(selector_index >> 8));
-        body.push_back(std::uint8_t(selector_index & 0xFF));
-        auto const triple = make_const_span(source);
-        body.insert(body.end(), triple.begin(), triple.end());
-        body.push_back(0);  // reserved
-        body.push_back(0);
+        // Store + unsolicited fan-out, exactly as a controller's SET would.
+        auto const body = signal_selector_body(selector_index, *source);
         (void)host_.components().aem_handler.apply_local_descriptor_value(AEM_COMMAND_SET_SIGNAL_SELECTOR, body);
     } else {
         // Offline (tests, pre-start): store only.
         nanoavb::DescriptorId id{{0, DESCRIPTOR_SIGNAL_SELECTOR, selector_index}, 0};
-        (void)handler_.on_set_descriptor_value(AEM_COMMAND_SET_SIGNAL_SELECTOR, id, make_const_span(source));
+        (void)handler_.on_set_descriptor_value(AEM_COMMAND_SET_SIGNAL_SELECTOR, id, make_const_span(*source));
     }
     applying_southbound_ = false;
 }

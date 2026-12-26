@@ -200,6 +200,61 @@ class Generator
         return idx;
     }
 
+    /// The range of a uint8 control.
+    struct U8Range
+    {
+        std::uint8_t min, max, step;
+    };
+
+    /// The live device's range for @p path when it has one that fits a
+    /// uint8, its step cut to a whole number and a step of zero or less
+    /// taken as 1; @p authored otherwise.
+    U8Range u8_range(std::string const& path, U8Range authored) const
+    {
+        if (auto const live = live_range(path); live && (live->min >= 0) && (live->max <= 255)) {
+            authored.min = std::uint8_t(live->min);
+            authored.max = std::uint8_t(live->max);
+            authored.step = std::uint8_t(live->step > 0 ? live->step : 1);
+        }
+        return authored;
+    }
+
+    /// The value block of a uint8 control with no unit and no localized
+    /// string: @p range, and @p def as both default and current value.
+    static LinearValueEntry<std::uint8_t> u8_entry(U8Range range, std::uint8_t def)
+    {
+        LinearValueEntry<std::uint8_t> entry;
+        set_range(entry, range);
+        set_value(entry, def);
+        entry.unit = UNIT_NONE;
+        entry.localized_string = NO_LOCALIZED;
+        return entry;
+    }
+
+    /// Gives @p entry the minimum, maximum and step of @p range.
+    static void set_range(LinearValueEntry<std::uint8_t>& entry, U8Range range)
+    {
+        entry.set_minimum(range.min);
+        entry.set_maximum(range.max);
+        entry.set_step(range.step);
+    }
+
+    /// Gives @p entry the value @p def as both its default and its current
+    /// value.
+    static void set_value(LinearValueEntry<std::uint8_t>& entry, std::uint8_t def)
+    {
+        entry.set_default_value(def);
+        entry.set_current(def);
+    }
+
+    /// Emits @p c as the next control; returns the index it got.
+    std::uint16_t emit_next_control(DescriptorControl const& c)
+    {
+        auto idx = next_control_;
+        emit_control(c);
+        return idx;
+    }
+
     /// Single-value uint8 control (bools are 0/255 per AEM convention).
     std::uint16_t add_u8_control(
         std::string_view name,
@@ -210,26 +265,12 @@ class Generator
         std::uint8_t def,
         std::string const& path,
         bool read_only = false)
-    {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+    {
         auto c = control_header(name, type, CONTROL_LINEAR_UINT8, read_only, 1);
-        if (auto const live = live_range(path); live && (live->min >= 0) && (live->max <= 255)) {
-            min = std::uint8_t(live->min);
-            max = std::uint8_t(live->max);
-            step = std::uint8_t(live->step > 0 ? live->step : 1);
-        }
-        LinearValueEntry<std::uint8_t> entry;
-        entry.set_minimum(min);
-        entry.set_maximum(max);
-        entry.set_step(step);
-        entry.set_default_value(def);
-        entry.set_current(def);
-        entry.unit = UNIT_NONE;
-        entry.localized_string = NO_LOCALIZED;
+        auto const entry = u8_entry(u8_range(path, {min, max, step}), def);
         std::memcpy(c.value_details_bytes_mutable().data(), &entry, sizeof entry);
         bind_value(DESCRIPTOR_CONTROL, next_control_, 0, path);
-        auto idx = next_control_;
-        emit_control(c);
-        return idx;
+        return emit_next_control(c);
     }
 
     std::uint16_t add_bool_control(

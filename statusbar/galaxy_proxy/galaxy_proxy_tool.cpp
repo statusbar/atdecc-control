@@ -101,6 +101,27 @@ bool entity_id_in_use(std::string const& interface_name, std::uint64_t id_bits)
     return false;
 }
 
+/// One try at getting a lost southbound connection back. @p failed_attempts
+/// counts the tries since the loss: the loss is reported on the first, a
+/// failure on the first and then on every 120th, and the count returns
+/// to zero when the connection is back. True when it is back.
+bool reconnect_southbound(GalaxyProxy& proxy, unsigned& failed_attempts)
+{
+    if (failed_attempts == 0) {
+        fprintf(stderr, "southbound connection lost: %s — reconnecting\n", proxy.client().error().c_str());
+    }
+    if (proxy.connect_southbound()) {
+        fprintf(stderr, "southbound reconnected after %u failed attempt(s); state requested\n", failed_attempts);
+        failed_attempts = 0;
+        return true;
+    }
+    ++failed_attempts;
+    if ((failed_attempts == 1) || ((failed_attempts % 120) == 0)) {
+        fprintf(stderr, "reconnect failed (attempt %u): %s; retrying every 5 s\n", failed_attempts, proxy.client().error().c_str());
+    }
+    return false;
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -179,7 +200,7 @@ int main(int argc, char** argv)
     // back, when the full state is re-requested and re-subscribed. No
     // manual restart is needed after a network outage or a device reboot.
     unsigned failed_attempts = 0;
-    while (!stop.stop_requested()) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+    while (!stop.stop_requested()) {
         (void)reactor.poll_once(10);
         // Southbound drain is non-blocking: the reactor is the only
         // sleeper, so AECP responses go out with no added latency (a full
@@ -187,18 +208,8 @@ int main(int argc, char** argv)
         if (proxy.poll(0, now_ns()) >= 0) {
             continue;
         }
-        if (failed_attempts == 0) {
-            fprintf(stderr, "southbound connection lost: %s — reconnecting\n", proxy.client().error().c_str());
-        }
-        if (proxy.connect_southbound()) {
-            fprintf(stderr, "southbound reconnected after %u failed attempt(s); state requested\n", failed_attempts);
-            failed_attempts = 0;
+        if (reconnect_southbound(proxy, failed_attempts)) {
             continue;
-        }
-        ++failed_attempts;
-        if ((failed_attempts == 1) || ((failed_attempts % 120) == 0)) {
-            fprintf(
-                stderr, "reconnect failed (attempt %u): %s; retrying every 5 s\n", failed_attempts, proxy.client().error().c_str());
         }
         for (int i = 0; (i < 500) && (!stop.stop_requested()); ++i) {
             (void)reactor.poll_once(10);

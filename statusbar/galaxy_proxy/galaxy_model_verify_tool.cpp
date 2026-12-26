@@ -52,7 +52,10 @@
 #include <cstdlib>
 #include <deque>
 #include <map>
+#include <memory>
+#include <optional>
 #include <set>
+#include <string>
 #include <vector>
 
 using namespace statusbar;
@@ -217,7 +220,7 @@ class Crawler : public net::Pollable
     }
 
     void on_response(std::uint16_t cmd, std::uint8_t status, std::span<std::uint8_t const> data)
-    {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+    {
         if (cmd != AEM_COMMAND_READ_DESCRIPTOR) {
             return;
         }
@@ -230,10 +233,24 @@ class Crawler : public net::Pollable
             return;
         }
         auto const body = data.subspan(AemReadDescriptorResponsePayload::LENGTH);
+        auto const dtype = keep_descriptor(body);
+        enqueue_referenced(dtype, body);
+    }
+
+    /// Adds the descriptor in @p body to the crawl's result; returns its type.
+    auto keep_descriptor(std::span<std::uint8_t const> body) -> std::uint16_t
+    {
         auto const dtype = be16_at(body, 0);
         auto const dindex = be16_at(body, 2);
         out_.push_back({0, dtype, dindex, {body.begin(), body.end()}});
+        return dtype;
+    }
 
+    /// Queues the reads of every descriptor that the one in @p body, of
+    /// type @p dtype, says exists: an ENTITY's configurations, a
+    /// CONFIGURATION's counted descriptors, a LOCALE's strings.
+    void enqueue_referenced(std::uint16_t dtype, std::span<std::uint8_t const> body)
+    {
         if (dtype == DESCRIPTOR_ENTITY) {
             seen_entity_ = true;
             auto const n_configs = be16_at(body, 308);
@@ -295,6 +312,37 @@ int fail(char const* what)
     return 1;
 }
 
+/// Zeroes, in @p bytes, the current field of each value of the CONTROL
+/// descriptor @p c. @p elem is the size of one value and @p array says
+/// which of the two value layouts the descriptor has.
+void zero_current_fields(std::vector<std::uint8_t>& bytes, DescriptorControl const& c, bool array, std::size_t elem)
+{
+    std::size_t const off = c.values_offset.get();
+    for (std::uint16_t v = 0; v < c.number_of_values.get(); ++v) {
+        std::size_t const at = off +
+            (array ? 4 * elem + 4 + std::size_t(v) * elem
+                   : std::size_t(v) * linear_entry_size(elem) + linear_entry_current_offset(elem));
+        if ((at + elem) > bytes.size()) {
+            break;
+        }
+        std::fill_n(bytes.begin() + long(at), elem, std::uint8_t(0));
+    }
+}
+
+/// Zeroes the current value fields of the CONTROL descriptor held in
+/// @p bytes; a value type with no fixed element size is left alone.
+void zero_control_currents(std::vector<std::uint8_t>& bytes)
+{
+    DescriptorControl c{};
+    span_load_padded(c, std::span<std::uint8_t const>(bytes));
+    auto const bits = unpack_control_value_type(std::uint16_t(c.control_value_type.get()));
+    auto const elem = control_value_element_size(bits.value_type);
+    if (elem == 0) {
+        return;
+    }
+    zero_current_fields(bytes, c, is_array_value_type(bits.value_type), elem);
+}
+
 /// Zeroes every CONTROL descriptor's CURRENT value fields, in place. The
 /// nadia proxy serves live mirrored values there (spec-correct
 /// READ_DESCRIPTOR behavior), so the identity gate must compare model
@@ -302,82 +350,111 @@ int fail(char const* what)
 /// generated set get the same canonicalization.
 void canonicalize_control_currents(std::vector<nanoavb::AemRawDescriptor>& descs)
 {
-    for (auto& d : descs) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+    for (auto& d : descs) {
         if ((d.descriptor_type != DESCRIPTOR_CONTROL) || (d.bytes.size() < DescriptorControl::LENGTH)) {
             continue;
         }
-        DescriptorControl c{};
-        span_load_padded(c, std::span<std::uint8_t const>(d.bytes));
-        auto const bits = unpack_control_value_type(std::uint16_t(c.control_value_type.get()));
-        auto const elem = control_value_element_size(bits.value_type);
-        if (elem == 0) {
-            continue;
-        }
-        bool const array = is_array_value_type(bits.value_type);
-        std::size_t const off = c.values_offset.get();
-        for (std::uint16_t v = 0; v < c.number_of_values.get(); ++v) {
-            std::size_t const at = off +
-                (array ? 4 * elem + 4 + std::size_t(v) * elem
-                       : std::size_t(v) * linear_entry_size(elem) + linear_entry_current_offset(elem));
-            if ((at + elem) > d.bytes.size()) {
-                break;
+        zero_control_currents(d.bytes);
+    }
+}
+
+/// A descriptor set with its CONTROL current values zeroed, and the
+/// fingerprint of that.
+struct Canonical
+{
+    std::vector<nanoavb::AemRawDescriptor> descriptors;
+    std::string fingerprint;
+};
+
+Canonical canonical_of(std::vector<nanoavb::AemRawDescriptor> const& descs)
+{
+    Canonical out{descs, {}};
+    canonicalize_control_currents(out.descriptors);
+    out.fingerprint = nanoavb::aem_fingerprint(out.descriptors);
+    return out;
+}
+
+/// Names, on stderr, up to ten descriptors whose bytes differ between the
+/// two sets, each with the offset of its first differing byte.
+void print_differing_descriptors(
+    std::vector<nanoavb::AemRawDescriptor> const& wire_canonical, std::vector<nanoavb::AemRawDescriptor> const& generated_canonical)
+{
+    int shown = 0;
+    for (auto const& w : wire_canonical) {
+        for (auto const& g : generated_canonical) {
+            if ((g.descriptor_type == w.descriptor_type) && (g.descriptor_index == w.descriptor_index) &&
+                (g.configuration == w.configuration) && (g.bytes != w.bytes) && (shown < 10)) {
+                std::size_t at = 0;
+                while ((at < std::min(g.bytes.size(), w.bytes.size())) && (g.bytes[at] == w.bytes[at])) {
+                    ++at;
+                }
+                fprintf(
+                    stderr,
+                    "differs: type 0x%04x index %u (wire %zu vs gen %zu bytes, first delta at %zu)\n",
+                    w.descriptor_type,
+                    w.descriptor_index,
+                    w.bytes.size(),
+                    g.bytes.size(),
+                    at);
+                ++shown;
             }
-            std::fill_n(d.bytes.begin() + long(at), elem, std::uint8_t(0));
         }
     }
 }
 
-int verify(
-    std::vector<nanoavb::AemRawDescriptor> const& wire,
-    std::string const& store_dir,
-    std::vector<nanoavb::AemRawDescriptor> const& generated,
-    bool foreign)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
-    // 1. Wire identity == generated identity (proxy targets only), with
-    // CONTROL current values canonicalized on both sides — the store
-    // round trip below stays byte-exact on the raw wire bytes.
-    auto wire_canonical = wire;
-    auto generated_canonical = generated;
-    canonicalize_control_currents(wire_canonical);
-    canonicalize_control_currents(generated_canonical);
-    auto const wire_fp = nanoavb::aem_fingerprint(wire_canonical);
-    auto const generated_fp = nanoavb::aem_fingerprint(generated_canonical);
-    // The store keys by the RAW wire fingerprint (live currents included).
-    auto const store_key = nanoavb::aem_fingerprint(wire);
+/// Prints the wire fingerprint and, unless the model is foreign, the
+/// generated one.
+void print_fingerprints(std::string const& wire_fp, std::string const& generated_fp, bool foreign)
+{
     printf("wire fingerprint      %s\n", wire_fp.c_str());
     if (!foreign) {
         printf("generated fingerprint %s\n", generated_fp.c_str());
     }
-    bool identity_ok = foreign || ((wire.size() == generated.size()) && (wire_fp == generated_fp));
+}
+
+/// 1. Wire identity == generated identity (proxy targets only), with
+/// CONTROL current values canonicalized on both sides. Prints the
+/// fingerprints, and the differing descriptors when the identities differ;
+/// a foreign model has nothing to be compared with and passes.
+bool check_identity(
+    std::vector<nanoavb::AemRawDescriptor> const& wire, std::vector<nanoavb::AemRawDescriptor> const& generated, bool foreign)
+{
+    auto const w = canonical_of(wire);
+    auto const g = canonical_of(generated);
+    print_fingerprints(w.fingerprint, g.fingerprint, foreign);
+    bool const identity_ok = foreign || ((wire.size() == generated.size()) && (w.fingerprint == g.fingerprint));
     if (!identity_ok) {
-        // Persist the crawl anyway (below) so the mismatch can be diffed
-        // offline, and name the differing descriptors here.
+        // The caller persists the crawl anyway so the mismatch can be diffed
+        // offline; the differing descriptors are named here.
         fprintf(stderr, "wire %zu vs generated %zu descriptors\n", wire.size(), generated.size());
-        int shown = 0;
-        for (auto const& w : wire_canonical) {
-            for (auto const& g : generated_canonical) {
-                if ((g.descriptor_type == w.descriptor_type) && (g.descriptor_index == w.descriptor_index) &&
-                    (g.configuration == w.configuration) && (g.bytes != w.bytes) && (shown < 10)) {
-                    std::size_t at = 0;
-                    while ((at < std::min(g.bytes.size(), w.bytes.size())) && (g.bytes[at] == w.bytes[at])) {
-                        ++at;
-                    }
-                    fprintf(
-                        stderr,
-                        "differs: type 0x%04x index %u (wire %zu vs gen %zu bytes, first delta at %zu)\n",
-                        w.descriptor_type,
-                        w.descriptor_index,
-                        w.bytes.size(),
-                        g.bytes.size(),
-                        at);
-                    ++shown;
-                }
-            }
+        print_differing_descriptors(w.descriptors, g.descriptors);
+    }
+    return identity_ok;
+}
+
+/// Reads every descriptor of @p wire back out of the stored @p blob; 0
+/// when each comes back byte-identical, else the failure's exit code.
+int check_stored_descriptors(std::vector<std::uint8_t> const& blob, std::vector<nanoavb::AemRawDescriptor> const& wire)
+{
+    auto storage = DescriptorStorage::create(blob);
+    if (!storage) {
+        return fail("stored blob does not parse");
+    }
+    for (auto const& d : wire) {
+        auto got = storage->get_descriptor(d.configuration, d.descriptor_type, d.descriptor_index);
+        if ((!got) || (got->size() != d.bytes.size()) || (!std::equal(got->begin(), got->end(), d.bytes.begin()))) {
+            return fail("a stored descriptor is not byte-identical to the wire bytes");
         }
     }
+    return 0;
+}
 
-    // 2. Store round trip: every wire descriptor comes back byte-identical.
-    nanoavb::AemModelStore store(store_dir);
+/// 2. Store round trip: stores @p wire and reads it back; 0 when every
+/// wire descriptor comes back byte-identical, else the failure's exit
+/// code.
+int check_round_trip(
+    nanoavb::AemModelStore& store, std::vector<nanoavb::AemRawDescriptor> const& wire, std::string const& store_key)
+{
     auto stored_fp = store.store(wire);
     if ((!stored_fp) || (*stored_fp != store_key)) {
         return fail("store() failed or keyed under a different fingerprint");
@@ -389,18 +466,14 @@ int verify(
     if (!blob) {
         return fail("load_blob() failed");
     }
-    auto storage = DescriptorStorage::create(*blob);
-    if (!storage) {
-        return fail("stored blob does not parse");
-    }
-    for (auto const& d : wire) {
-        auto got = storage->get_descriptor(d.configuration, d.descriptor_type, d.descriptor_index);
-        if ((!got) || (got->size() != d.bytes.size()) || (!std::equal(got->begin(), got->end(), d.bytes.begin()))) {
-            return fail("a stored descriptor is not byte-identical to the wire bytes");
-        }
-    }
+    return check_stored_descriptors(*blob, wire);
+}
 
-    // 3. Derived artifacts.
+/// 3. Derived artifacts: the stored model has a symbol table and shows
+/// in the listing. 0 and the number of symbols in @p symbol_count when
+/// both hold, else the failure's exit code.
+int check_derived(nanoavb::AemModelStore const& store, std::string const& store_key, std::size_t& symbol_count)
+{
     auto symbols = store.load_symbols(store_key);
     if ((!symbols) || symbols->empty()) {
         return fail("stored symbol table missing or empty");
@@ -409,7 +482,35 @@ int verify(
     if (std::find(listing.begin(), listing.end(), store_key) == listing.end()) {
         return fail("list() does not show the stored fingerprint");
     }
+    symbol_count = symbols->size();
+    return 0;
+}
 
+/// Steps 2 and 3 over the store in @p store_dir; 0 and the number of
+/// stored symbols when all of it holds, else the failure's exit code.
+int check_store(std::string const& store_dir, std::vector<nanoavb::AemRawDescriptor> const& wire, std::size_t& symbol_count)
+{
+    // The store keys by the RAW wire fingerprint (live currents included),
+    // and its round trip stays byte-exact on the raw wire bytes.
+    auto const store_key = nanoavb::aem_fingerprint(wire);
+    nanoavb::AemModelStore store(store_dir);
+    if (int const rc = check_round_trip(store, wire, store_key); rc != 0) {
+        return rc;
+    }
+    return check_derived(store, store_key, symbol_count);
+}
+
+int verify(
+    std::vector<nanoavb::AemRawDescriptor> const& wire,
+    std::string const& store_dir,
+    std::vector<nanoavb::AemRawDescriptor> const& generated,
+    bool foreign)
+{
+    bool const identity_ok = check_identity(wire, generated, foreign);
+    std::size_t symbol_count = 0;
+    if (int const rc = check_store(store_dir, wire, symbol_count); rc != 0) {
+        return rc;
+    }
     if (!identity_ok) {
         return fail("wire identity differs from the generated model (store round trip itself was byte-exact)");
     }
@@ -418,71 +519,148 @@ int verify(
         foreign ? " (foreign model)" : "",
         wire.size(),
         store_dir.c_str(),
-        symbols->size());
+        symbol_count);
     return 0;
+}
+
+/// Which locally generated model the identity gate compares the wire
+/// with: the galaxy proxy's by default, the nadia proxy's for --nadia and
+/// --nadia-discover, none for --foreign.
+enum class Gate
+{
+    galaxy,
+    foreign,
+    nadia_shape,
+    nadia_discover
+};
+
+/// The gate the command line asks for; nullopt when it is not one of the
+/// forms the usage text shows.
+std::optional<Gate> gate_of(int argc, char** argv)
+{
+    if (argc == 4) {
+        return Gate::galaxy;
+    }
+    if ((argc == 5) && (std::string_view(argv[4]) == "--foreign")) {
+        return Gate::foreign;
+    }
+    if ((argc == 6) && (std::string_view(argv[4]) == "--nadia")) {
+        return Gate::nadia_shape;
+    }
+    if ((argc == 6) && (std::string_view(argv[4]) == "--nadia-discover")) {
+        return Gate::nadia_discover;
+    }
+    return std::nullopt;
+}
+
+/// The descriptors of a generated @p model in the store's raw form.
+template <typename Model>
+std::vector<nanoavb::AemRawDescriptor> raw_descriptors(Model const& model)
+{
+    std::vector<nanoavb::AemRawDescriptor> out;
+    out.reserve(model.descriptors.size());
+    for (auto const& d : model.descriptors) {
+        out.push_back({d.configuration, d.descriptor_type, d.descriptor_index, d.bytes});
+    }
+    return out;
+}
+
+/// The shape that --nadia spells out in @p arg, or that the device at
+/// host @p arg answers to for --nadia-discover; 0, else the failure's
+/// exit code.
+int nadia_shape_of(Gate gate, char const* arg, controlplane_devices::NadiaShape& shape)
+{
+    if (gate == Gate::nadia_shape) {
+        return controlplane_devices::parse_nadia_shape(arg, shape) ? 0
+                                                                   : fail("bad --nadia shape (want k=v,... as the proxy logs it)");
+    }
+    controlplane_devices::GalaxyClient probe;
+    if (!probe.connect(arg, controlplane_devices::NADIA_ASCII_PORT)) {
+        return fail("cannot reach the Nadia text port for --nadia-discover");
+    }
+    shape = controlplane_devices::discover_nadia_shape(probe, 128, stderr);
+    return 0;
+}
+
+/// The nadia proxy's model for the shape the command line names, into
+/// @p generated; 0, else the failure's exit code.
+int generate_nadia_model(Gate gate, char const* arg, std::vector<nanoavb::AemRawDescriptor>& generated)
+{
+    controlplane_devices::NadiaShape shape;
+    if (int const rc = nadia_shape_of(gate, arg, shape); rc != 0) {
+        return rc;
+    }
+    auto ns = controlplane_devices::build_nadia_namespace(shape);
+    generated = raw_descriptors(nadia_proxy::build_nadia_proxy_aem_model(ns));
+    return 0;
+}
+
+/// The identity gate's locally generated model, into @p generated, which
+/// stays empty for a foreign model; 0, else the failure's exit code.
+int generate_model(Gate gate, char** argv, std::vector<nanoavb::AemRawDescriptor>& generated)
+{
+    if (gate == Gate::foreign) {
+        return 0;
+    }
+    if (gate != Gate::galaxy) {
+        return generate_nadia_model(gate, argv[5], generated);
+    }
+    auto ns = controlplane_devices::build_galaxy_816_namespace();
+    generated = raw_descriptors(galaxy_proxy::build_galaxy_proxy_aem_model(ns));
+    return 0;
+}
+
+/// Runs @p crawler on a reactor until the crawl finishes or a signal
+/// stops it.
+void run_crawl(std::unique_ptr<Crawler> crawler)
+{
+    auto& stop = itc::install_stop_signal();
+    net::MessageReactor reactor{stop, monotonic_ns, 100};
+    reactor.add(std::move(crawler));
+    reactor.run();
+}
+
+/// Crawls every descriptor of @p target over @p interface_name into
+/// @p wire; 0, else the failure's exit code.
+int crawl(char const* interface_name, Eui64 target, std::vector<nanoavb::AemRawDescriptor>& wire)
+{
+    int exit_code = 1;
+    auto crawler = std::make_unique<Crawler>(interface_name, target, exit_code, wire);
+    if (!crawler->valid()) {
+        return fail("cannot open interface (needs cap_net_raw or root)");
+    }
+    run_crawl(std::move(crawler));
+    return exit_code;
+}
+
+/// Crawls the entity the command line names and verifies what it
+/// answered against @p generated and the store.
+int crawl_and_verify(char** argv, std::vector<nanoavb::AemRawDescriptor> const& generated, bool foreign)
+{
+    auto const target = eui64_from(std::strtoull(argv[2], nullptr, 16));
+    std::vector<nanoavb::AemRawDescriptor> wire;
+    if (int const rc = crawl(argv[1], target, wire); rc != 0) {
+        return rc;
+    }
+    printf("crawled %zu descriptors\n", wire.size());
+    return verify(wire, argv[3], generated, foreign);
 }
 
 }  // namespace
 
 int main(int argc, char** argv)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
-    bool const foreign = (argc == 5) && (std::string_view(argv[4]) == "--foreign");
-    bool const nadia_shape_mode = (argc == 6) && (std::string_view(argv[4]) == "--nadia");
-    bool const nadia_discover_mode = (argc == 6) && (std::string_view(argv[4]) == "--nadia-discover");
-    if ((argc != 4) && (!foreign) && (!nadia_shape_mode) && (!nadia_discover_mode)) {
+{
+    auto const gate = gate_of(argc, argv);
+    if (!gate) {
         fprintf(
             stderr,
             "usage: statusbar-galaxy-model-verify <interface> <entity-id-hex> <store-dir>\n"
             "         [--foreign | --nadia <shape k=v,...> | --nadia-discover <nadia-host>]\n");
         return 2;
     }
-    auto const target = eui64_from(std::strtoull(argv[2], nullptr, 16));
-
-    // The identity gate's locally generated model: the galaxy proxy's by
-    // default, the nadia proxy's for --nadia/--nadia-discover, none for
-    // --foreign.
     std::vector<nanoavb::AemRawDescriptor> generated;
-    if (nadia_shape_mode || nadia_discover_mode) {
-        controlplane_devices::NadiaShape shape;
-        if (nadia_shape_mode) {
-            if (!controlplane_devices::parse_nadia_shape(argv[5], shape)) {
-                return fail("bad --nadia shape (want k=v,... as the proxy logs it)");
-            }
-        } else {
-            controlplane_devices::GalaxyClient probe;
-            if (!probe.connect(argv[5], controlplane_devices::NADIA_ASCII_PORT)) {
-                return fail("cannot reach the Nadia text port for --nadia-discover");
-            }
-            shape = controlplane_devices::discover_nadia_shape(probe, 128, stderr);
-        }
-        auto ns = controlplane_devices::build_nadia_namespace(shape);
-        auto model = nadia_proxy::build_nadia_proxy_aem_model(ns);
-        generated.reserve(model.descriptors.size());
-        for (auto const& d : model.descriptors) {
-            generated.push_back({d.configuration, d.descriptor_type, d.descriptor_index, d.bytes});
-        }
-    } else if (!foreign) {
-        auto ns = controlplane_devices::build_galaxy_816_namespace();
-        auto model = galaxy_proxy::build_galaxy_proxy_aem_model(ns);
-        generated.reserve(model.descriptors.size());
-        for (auto const& d : model.descriptors) {
-            generated.push_back({d.configuration, d.descriptor_type, d.descriptor_index, d.bytes});
-        }
+    if (int const rc = generate_model(*gate, argv, generated); rc != 0) {
+        return rc;
     }
-
-    int exit_code = 1;
-    std::vector<nanoavb::AemRawDescriptor> wire;
-    auto crawler = std::make_unique<Crawler>(argv[1], target, exit_code, wire);
-    if (!crawler->valid()) {
-        return fail("cannot open interface (needs cap_net_raw or root)");
-    }
-    auto& stop = itc::install_stop_signal();
-    net::MessageReactor reactor{stop, monotonic_ns, 100};
-    reactor.add(std::move(crawler));
-    reactor.run();
-    if (exit_code != 0) {
-        return exit_code;
-    }
-    printf("crawled %zu descriptors\n", wire.size());
-    return verify(wire, argv[3], generated, foreign);
+    return crawl_and_verify(argv, generated, *gate == Gate::foreign);
 }
