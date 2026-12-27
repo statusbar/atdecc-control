@@ -85,6 +85,34 @@ TEST(galaxy_ascii, line_buffer_reassembles_chunks)
     EXPECT_EQ(buf.pending(), 0u);
 }
 
+// A device that sends octets and never a line end does not grow the
+// buffer without limit: the line is dropped whole once it is too long, and
+// the line after it is read as usual.
+TEST(galaxy_ascii, a_line_longer_than_the_longest_is_dropped_whole)
+{
+    GalaxyLineBuffer buf;
+    std::vector<std::string> lines;
+    auto visit = [&](std::string_view l) { lines.emplace_back(l); };
+
+    std::string const chunk(4096, 'x');
+    for (int i = 0; i < 64; ++i) {
+        buf.feed(chunk, visit);
+    }
+    EXPECT_TRUE(buf.pending() <= 65536u);
+    buf.feed("tail of the long line\n/a='1'\n", visit);
+    EXPECT_EQ(lines.size(), 1u);
+    EXPECT_TRUE((!lines.empty()) && (lines[0] == "/a='1'"));
+    EXPECT_EQ(buf.pending(), 0u);
+
+    // The longest line allowed is kept whole.
+    lines.clear();
+    buf.feed(std::string(65536, 'y') + "\n", visit);
+    EXPECT_EQ(lines.size(), 1u);
+    EXPECT_TRUE((!lines.empty()) && (lines[0].size() == 65536u));
+    buf.feed(std::string(65537, 'z') + "\n", visit);
+    EXPECT_EQ(lines.size(), 1u);
+}
+
 //
 // Test Runner
 //

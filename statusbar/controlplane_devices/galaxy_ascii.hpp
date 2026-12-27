@@ -55,25 +55,30 @@ struct GalaxyParsedLine
 /// Parses one complete line (no terminator). Views point into `line`.
 GalaxyParsedLine parse_galaxy_line(std::string_view line);
 
+/// The longest line a device is taken to send. The buffer keeps no more
+/// of a line than this, however long the device goes without ending it.
+inline constexpr std::size_t GALAXY_MOST_LINE = 65536;
+
 /// Reassembles complete lines from arbitrary byte chunks. Terminators are
 /// CR, LF, or CRLF (the guide allows either).
 class GalaxyLineBuffer
 {
   public:
     /// Feeds bytes; calls visit(std::string_view line) per complete line
-    /// (terminator excluded, empty lines skipped).
+    /// (terminator excluded, empty lines skipped). A line longer than
+    /// GALAXY_MOST_LINE is dropped whole: it is not visited.
     template <typename Visit>
     void feed(std::string_view bytes, Visit&& visit)
     {
         for (char c : bytes) {
             if ((c == '\n') || (c == '\r')) {
-                if (!pending_.empty()) {
+                if ((!pending_.empty()) && (!overlong_)) {
                     visit(std::string_view(pending_));
-                    pending_.clear();
                 }
+                end_line();
                 continue;
             }
-            pending_.push_back(c);
+            keep(c);
         }
     }
 
@@ -81,7 +86,25 @@ class GalaxyLineBuffer
     std::size_t pending() const noexcept { return pending_.size(); }
 
   private:
+    /// Adds @p c to the line in hand, unless the line is already as long
+    /// as one may be: then the line is marked to be dropped.
+    void keep(char c)
+    {
+        overlong_ = overlong_ || (pending_.size() >= GALAXY_MOST_LINE);
+        if (!overlong_) {
+            pending_.push_back(c);
+        }
+    }
+
+    /// Starts the next line.
+    void end_line() noexcept
+    {
+        pending_.clear();
+        overlong_ = false;
+    }
+
     std::string pending_;
+    bool overlong_ = false;  ///< the line in hand passed GALAXY_MOST_LINE
 };
 
 }  // namespace statusbar::controlplane_devices
