@@ -4,6 +4,7 @@
 #include "statusbar/controlplane_devices/nadia_schema.hpp"
 
 #include "statusbar/controlplane_devices/nadia_ascii.hpp"
+#include "statusbar/safe_arith/safe_arith.hpp"
 
 #include <cassert>
 #include <cctype>
@@ -34,6 +35,11 @@ struct Builder
 {
     std::vector<NadiaPoint> points;
     std::vector<NadiaPatternCommand> patterns;
+
+    /// True once a pattern asked for more points than NADIA_MOST_POINTS
+    /// leaves room for. That pattern and every one after it expand to no
+    /// points.
+    bool over = false;
 
     void add(std::string_view tmpl, std::vector<std::uint16_t> const& counts, Kind kind, bool read_only, double min, double max)
     {
@@ -69,6 +75,20 @@ struct Builder
     }
 
   private:
+    /// Whether the pattern whose indices have the populations @p dims may
+    /// be expanded: its points, with those made so far, are no more than
+    /// NADIA_MOST_POINTS.
+    bool admit(std::vector<std::uint16_t> const& dims)
+    {
+        std::uint64_t population = 1;
+        for (auto n : dims) {
+            over = over || (!can_multiply(population, std::uint64_t{n}));
+            population = over ? 0 : (population * n);
+        }
+        over = over || (population > (NADIA_MOST_POINTS - points.size()));
+        return !over;
+    }
+
     void expand(
         std::string_view tmpl,
         std::vector<std::uint16_t> const& dims,
@@ -79,6 +99,9 @@ struct Builder
         double min,
         double max)
     {
+        if ((dim == 0) && (!admit(dims))) {
+            return;
+        }
         if (dim == dims.size()) {
             NadiaPoint p;
             std::size_t next = 0;
@@ -97,8 +120,8 @@ struct Builder
             points.push_back(std::move(p));
             return;
         }
-        for (std::uint16_t i = 1; i <= dims[dim]; ++i) {
-            indices.push_back(i);
+        for (unsigned i = 1; i <= dims[dim]; ++i) {
+            indices.push_back(std::uint16_t(i));
             expand(tmpl, dims, dim + 1, indices, kind, read_only, min, max);
             indices.pop_back();
         }
@@ -365,6 +388,11 @@ Builder expand_catalogue(NadiaShape const& shape)
 std::vector<NadiaPoint> nadia_points(NadiaShape const& shape)
 {
     return std::move(expand_catalogue(shape).points);
+}
+
+bool nadia_shape_fits(NadiaShape const& shape)
+{
+    return !expand_catalogue(shape).over;
 }
 
 NadiaNamespace build_nadia_namespace(NadiaShape const& shape)

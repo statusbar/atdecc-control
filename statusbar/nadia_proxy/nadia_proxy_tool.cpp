@@ -244,6 +244,10 @@ int main(int argc, char** argv)
         config.shape = discover_nadia_shape(probe, max, stderr);
         probe.close();
     }
+    if (!nadia_shape_fits(config.shape)) {
+        fprintf(stderr, "nadia-cp-proxy: the design has more than %zu control points — refusing to start\n", NADIA_MOST_POINTS);
+        return 1;
+    }
     if ((config.shape.inputs + config.shape.buses + config.shape.outputs + config.shape.listens + config.shape.vgroups) == 0) {
         fprintf(stderr, "nadia-cp-proxy: the design has no channels (nothing loaded?) — refusing to start\n");
         return 1;

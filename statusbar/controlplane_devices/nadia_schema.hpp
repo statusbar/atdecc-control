@@ -89,6 +89,19 @@ struct NadiaPatternCommand
     std::size_t count = 0;  ///< consecutive handles
 };
 
+/// The most control points one namespace holds: about five of the largest
+/// design the catalogue was drawn from. A shape's counts come from a
+/// command line or from a device's answers, and their products size what
+/// is built from them.
+inline constexpr std::size_t NADIA_MOST_POINTS = std::size_t{1} << 20;
+
+/// True when @p shape expands to no more than NADIA_MOST_POINTS control
+/// points. Test a shape that came from outside with this before building
+/// from it: for one that does not fit, nadia_points() and
+/// build_nadia_namespace() leave out the first pattern that would pass the
+/// limit and every pattern after it.
+bool nadia_shape_fits(NadiaShape const& shape);
+
 std::vector<NadiaPoint> nadia_points(NadiaShape const& shape);
 
 struct NadiaNamespace

@@ -36,4 +36,54 @@ TEST(nadia_discover, parses_design_level_shape_keys)
     EXPECT_TRUE(shape.master);
 }
 
+TEST(nadia_discover, a_shape_count_is_all_digits_and_fits_16_bits)
+{
+    NadiaShape shape;
+    EXPECT_TRUE(parse_nadia_shape("inputs=65535,buses=0,bands=008", shape));
+    EXPECT_EQ(shape.inputs, 65535u);
+    EXPECT_EQ(shape.eq_bands, 8u);
+    // 65537 is 1 in 16 bits and -1 is 65535; text that is no number is 0.
+    for (char const* bad :
+         {"inputs=65536", "inputs=65537", "inputs=-1", "inputs=abc", "inputs=", "inputs=1x", "inputs= 4", "inputs=4294967297"}) {
+        NadiaShape untouched;
+        EXPECT_FALSE(parse_nadia_shape(bad, untouched));
+        EXPECT_EQ(untouched.inputs, 0u);
+    }
+}
+
+TEST(nadia_discover, a_probe_counts_no_more_answers_than_it_asked_for)
+{
+    // 128 asked: 128 answers are 128 strips, a 129th makes the probe fail.
+    unsigned answered = 0;
+    for (unsigned line = 0; line < 128; ++line) {
+        answered = nadia_probe_tally(answered, 128);
+    }
+    EXPECT_EQ(nadia_probe_count(answered, 128), 128);
+    answered = nadia_probe_tally(answered, 128);
+    EXPECT_EQ(nadia_probe_count(answered, 128), -1);
+    // The tally stops there, however many more lines come.
+    for (unsigned line = 0; line < 100000; ++line) {
+        answered = nadia_probe_tally(answered, 128);
+    }
+    EXPECT_EQ(answered, 129u);
+    EXPECT_EQ(nadia_probe_count(answered, 128), -1);
+    EXPECT_EQ(nadia_probe_count(0, 128), 0);
+}
+
+TEST(nadia_discover, a_probe_counts_no_more_than_a_shape_holds)
+{
+    // 70000 answers to a probe that asked for 4294967295 are not the 4464
+    // that 16 bits would keep of them.
+    unsigned answered = 0;
+    for (unsigned line = 0; line < 65535; ++line) {
+        answered = nadia_probe_tally(answered, 4294967295u);
+    }
+    EXPECT_EQ(nadia_probe_count(answered, 4294967295u), 65535);
+    for (unsigned line = 65535; line < 70000; ++line) {
+        answered = nadia_probe_tally(answered, 4294967295u);
+    }
+    EXPECT_EQ(answered, 65536u);
+    EXPECT_EQ(nadia_probe_count(answered, 4294967295u), -1);
+}
+
 TEST_MAIN(statusbar_controlplane_devices, nadia_discover_test)

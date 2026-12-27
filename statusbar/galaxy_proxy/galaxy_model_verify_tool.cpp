@@ -590,6 +590,9 @@ int generate_nadia_model(Gate gate, char const* arg, std::vector<nanoavb::AemRaw
     if (int const rc = nadia_shape_of(gate, arg, shape); rc != 0) {
         return rc;
     }
+    if (!controlplane_devices::nadia_shape_fits(shape)) {
+        return fail("the Nadia shape has more control points than a namespace holds");
+    }
     auto ns = controlplane_devices::build_nadia_namespace(shape);
     generated = raw_descriptors(nadia_proxy::build_nadia_proxy_aem_model(ns));
     return 0;

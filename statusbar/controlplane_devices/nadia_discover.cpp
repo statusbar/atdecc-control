@@ -5,12 +5,14 @@
 
 #include "statusbar/controlplane_devices/nadia_ascii.hpp"
 
-#include <cstdlib>
 #include <string>
 
 namespace statusbar::controlplane_devices {
 
 namespace {
+
+/// The counts a shape's field holds.
+constexpr controlplane::CountRange<std::uint16_t> SHAPE_COUNT_RANGE{0, 65535};
 
 /// The comma-separated item of @p text that starts at @p at; moves @p at
 /// past the comma that ends it.
@@ -66,7 +68,8 @@ bool set_shape_field(NadiaShape& shape, std::string_view key, std::uint16_t valu
 }
 
 /// Reads one "key=value" item into @p shape; false when the item has no
-/// '=' or names no field.
+/// '=', names no field, or its value is not a whole number a shape's 16
+/// bits hold.
 bool read_shape_item(std::string_view item, NadiaShape& shape)
 {
     auto eq = item.find('=');
@@ -74,8 +77,8 @@ bool read_shape_item(std::string_view item, NadiaShape& shape)
         return false;
     }
     auto key = item.substr(0, eq);
-    auto value = std::uint16_t(atoi(std::string(item.substr(eq + 1)).c_str()));
-    return set_shape_field(shape, key, value);
+    auto const value = controlplane::parse_count(item.substr(eq + 1), SHAPE_COUNT_RANGE);
+    return value.has_value() && set_shape_field(shape, key, *value);
 }
 
 }  // namespace
@@ -95,21 +98,22 @@ bool parse_nadia_shape(std::string_view text, NadiaShape& shape)
 namespace {
 
 /// Counts how many of "<family> 1-<max> <leaf>" answer with a value.
-/// Returns -1 when the send fails.
+/// Returns -1 when the send fails, and when the device answers with more
+/// values than were asked for.
 int probe_count(GalaxyClient& client, std::string const& family, std::string const& leaf, unsigned max)
 {
     auto command = family + " 1-" + std::to_string(max) + " " + leaf;
     if (!client.send(nadia_get(command))) {
         return -1;
     }
-    int count = 0;
+    unsigned answered = 0;
     client.drain(500, 30000, [&](std::string_view line) {
         auto parsed = parse_nadia_line(line);
         if ((parsed.kind == NadiaLineKind::value) && (!parsed.unknown_address) && (!parsed.value.empty())) {
-            ++count;
+            answered = nadia_probe_tally(answered, max);
         }
     });
-    return count;
+    return nadia_probe_count(answered, max);
 }
 
 /// True when a single unindexed address answers with a value.

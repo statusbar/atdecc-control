@@ -16,6 +16,7 @@ statusbar_add_module(
   DEPS
   statusbar-controlplane
   statusbar::net
+  statusbar::safe_arith
   TESTS
   controlplane_devices_test.cpp
   galaxy_ascii_test.cpp

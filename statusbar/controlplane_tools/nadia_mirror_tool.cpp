@@ -221,6 +221,10 @@ int run_mirror(GalaxyClient& client, Options const& options)
     if (options.do_discover) {
         shape = discover_nadia_shape(client, options.max, stderr);
     }
+    if (!nadia_shape_fits(shape)) {
+        fprintf(stderr, "the design has more than %zu control points\n", NADIA_MOST_POINTS);
+        return 1;
+    }
     NadiaMirror mirror(build_nadia_namespace(shape));
     return options.mode == "dump" ? dump_all(client, mirror) : watch(client, mirror);
 }

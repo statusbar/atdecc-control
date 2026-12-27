@@ -225,4 +225,51 @@ TEST(nadia_schema, scalar_projection)
 // Test Runner
 //
 
+TEST(nadia_schema, a_count_of_65535_is_expanded_to_its_last_index)
+{
+    NadiaShape s;
+    s.system = false;
+    s.vras = 1;
+    s.reflections = 65535;
+    auto const points = nadia_points(s);
+    EXPECT_EQ(count_prefix(points, "/vras/1/earlyreflection/65535/"), 3u);
+    EXPECT_EQ(count_prefix(points, "/vras/1/earlyreflection/1/"), 3u);
+}
+
+TEST(nadia_schema, a_shape_within_the_point_limit_fits)
+{
+    EXPECT_TRUE(nadia_shape_fits(small_shape()));
+    EXPECT_TRUE(nadia_shape_fits(NadiaShape{}));
+    NadiaShape full;
+    full.inputs = 96;
+    full.buses = 48;
+    full.outputs = 64;
+    full.listens = 8;
+    full.vgroups = 16;
+    full.eq_bands = 8;
+    EXPECT_TRUE(nadia_shape_fits(full));
+}
+
+TEST(nadia_schema, a_shape_past_the_point_limit_does_not_fit_and_is_not_expanded_past_it)
+{
+    // The first pattern of 1024 engines with 1025 strips each is 1049600
+    // points, 1024 past the limit.
+    NadiaShape wide;
+    wide.system = false;
+    wide.vras = 1024;
+    wide.vras_inputs = 1025;
+    EXPECT_FALSE(nadia_shape_fits(wide));
+    EXPECT_TRUE(nadia_points(wide).size() <= NADIA_MOST_POINTS);
+
+    // One pattern alone asks for 65535 * 65535 * 65535 points here.
+    NadiaShape deep;
+    deep.system = false;
+    deep.vras = 65535;
+    deep.vras_inputs = 65535;
+    deep.eq_bands = 65535;
+    EXPECT_FALSE(nadia_shape_fits(deep));
+    EXPECT_TRUE(nadia_points(deep).size() <= NADIA_MOST_POINTS);
+    EXPECT_TRUE(build_nadia_namespace(deep).size() <= NADIA_MOST_POINTS);
+}
+
 TEST_MAIN(statusbar_controlplane_devices, nadia_schema_test)
