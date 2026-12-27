@@ -328,15 +328,16 @@ auto selector_descriptor_bytes() -> std::vector<uint8_t>
     return out;
 }
 
-/// MATRIX 0: "Routing", 4 wide x 3 high, float cells -90..10 dB.
-auto matrix_descriptor_bytes() -> std::vector<uint8_t>
+/// MATRIX 0: "Routing", 4 wide x 3 high unless told another size, float
+/// cells -90..10 dB.
+auto matrix_descriptor_bytes(uint16_t width = 4, uint16_t height = 3) -> std::vector<uint8_t>
 {
     DescriptorMatrix d{};
     d.descriptor_index = 0;
     d.object_name.assign("Routing");
     d.control_value_type = pack_control_value_type(false, false, CONTROL_LINEAR_FLOAT);
-    d.width = 4;
-    d.height = 3;
+    d.width = width;
+    d.height = height;
     d.values_offset = uint16_t(DescriptorMatrix::LENGTH);
     d.number_of_values = 1;
     auto const head = make_const_span(d).first(DescriptorMatrix::LENGTH);
@@ -511,6 +512,9 @@ class FakeService final : public ControllerService
     std::optional<uint16_t> counted_controls;
     /// Where block 0, "Input 1", starts.
     uint16_t first_block_base = 0;
+    /// The size MATRIX 0 says it has.
+    uint16_t matrix_width = 4;
+    uint16_t matrix_height = 3;
     /// READ_DESCRIPTORs of CONTROLs from this index on are not answered
     /// while it is set: a device slower than the bridge, or one that never
     /// answers. Cleared, the reads held are answered at the next turn.
@@ -565,7 +569,7 @@ class FakeService final : public ControllerService
             } else if ((type == DESCRIPTOR_SIGNAL_SELECTOR) && (index == 0)) {
                 descriptor = selector_descriptor_bytes();
             } else if ((type == DESCRIPTOR_MATRIX) && (index == 0)) {
-                descriptor = matrix_descriptor_bytes();
+                descriptor = matrix_descriptor_bytes(matrix_width, matrix_height);
             } else if ((type == DESCRIPTOR_CONTROL_BLOCK) && (index < control_block_count)) {
                 descriptor = control_block_descriptor_bytes(index, first_block_base);
             } else if ((type == DESCRIPTOR_AVB_INTERFACE) && (index == 0)) {
@@ -2100,6 +2104,26 @@ TEST(widget_bridge, jumbo_entity_sends_groups_and_scopes_replay)
     client.send_text_frame(R"({"op":"open","entity":"0x0000000000000001","group":"Input 1"})");
     texts = collect(h, client, 3);
     EXPECT_TRUE(!find_op(texts, "error", "non-jumbo").empty());
+}
+
+// A MATRIX descriptor's width and height are the device's word, and the
+// bridge keeps a value for every cell. A matrix with more cells than a grid
+// may have is left out like a descriptor that did not come whole; the rest
+// of the entity is shown.
+TEST(widget_bridge, a_matrix_with_more_cells_than_a_grid_may_have_is_not_shown)
+{
+    Harness h;
+    h.fake->matrix_width = 1025;
+    h.fake->matrix_height = 1024;
+    h.fake->add_entity(DEVICE);
+    h.turns(40);
+    auto const found = h.bridge->entities().find(DEVICE);
+    EXPECT_TRUE(found != h.bridge->entities().end());
+    if (found != h.bridge->entities().end()) {
+        EXPECT_EQ(std::ranges::count(found->second.widgets, true, &WidgetSpec::is_matrix), 0);
+        EXPECT_EQ(sent_count(h, AEM_COMMAND_GET_MATRIX), 0U);
+    }
+    EXPECT_TRUE(control_widgets(h) == (std::vector<uint16_t>{0, 1, 2, 3, 4, 5, 6, 7}));
 }
 
 // A client names a control, a matrix cell and a stream by number. A number

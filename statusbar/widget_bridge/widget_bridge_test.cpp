@@ -262,6 +262,19 @@ TEST(widget_bridge, a_control_with_more_steps_than_can_be_counted_is_a_slider)
     EXPECT_TRUE(project_control(two).kind == WidgetKind::toggle);
 }
 
+TEST(widget_bridge, a_matrix_fits_up_to_the_most_cells_a_grid_may_have)
+{
+    EXPECT_TRUE(matrix_fits(0, 0));
+    EXPECT_TRUE(matrix_fits(4, 3));
+    EXPECT_TRUE(matrix_fits(1024, 1024));
+    EXPECT_TRUE(matrix_fits(65535, 16));
+    EXPECT_TRUE(matrix_fits(16, 65535));
+    EXPECT_FALSE(matrix_fits(1025, 1024));
+    EXPECT_FALSE(matrix_fits(1024, 1025));
+    EXPECT_FALSE(matrix_fits(65535, 17));
+    EXPECT_FALSE(matrix_fits(65535, 65535));
+}
+
 // A "get", a "set" and a "rename" name their control by a number. One that is no descriptor index
 // gets the answer the op gives for a control the entity does not have; every other message gets none
 // here and goes on to its handler.

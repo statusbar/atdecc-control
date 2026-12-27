@@ -979,6 +979,17 @@ void project_matrix(WidgetSpec& spec, DescriptorMatrix const& desc, std::span<st
     set_matrix_projection(spec, bits.read_only, project_control(staged_cell_control(desc, data)));
 }
 
+/// True when MATRIX descriptor @p raw came whole and its matrix is one
+/// the bridge shows: no larger than matrix_fits() allows.
+auto matrix_can_be_shown(RawDescriptor const& raw) -> bool
+{
+    if (raw.data.size() < DescriptorMatrix::LENGTH) {
+        return false;
+    }
+    auto const desc = descriptor_as<DescriptorMatrix>(raw);
+    return matrix_fits(desc.width.get(), desc.height.get());
+}
+
 /// The widget of MATRIX @p desc, read from @p raw, before it is named.
 auto matrix_widget(DescriptorMatrix const& desc, RawDescriptor const& raw) -> WidgetSpec
 {
@@ -1488,7 +1499,7 @@ auto WidgetBridge::widgets_of(EntityModel const& model, Eui64 const& entity_id) 
         entity.widgets.push_back(std::move(spec));
     }
     for (auto const* raw : model.matrices) {
-        if (raw->data.size() < DescriptorMatrix::LENGTH) {
+        if (!matrix_can_be_shown(*raw)) {
             continue;
         }
         auto spec = model.matrix_spec(*raw);

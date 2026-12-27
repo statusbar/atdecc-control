@@ -76,6 +76,18 @@ inline constexpr std::int64_t MOST_CLIENT_INDEX = 65535;
 /// height has.
 inline constexpr std::int64_t MOST_MATRIX_CELL = (std::int64_t{65535} * 65535) - 1;
 
+/// The most cells a matrix is shown with, 1024 by 1024: the bridge keeps a
+/// value for each one, and a MATRIX descriptor's 16-bit width and height
+/// can say 65535 by 65535.
+inline constexpr std::size_t MOST_MATRIX_CELLS = std::size_t{1} << 20;
+
+/// True when a matrix @p width cells by @p height has no more cells than
+/// MOST_MATRIX_CELLS.
+[[nodiscard]] constexpr auto matrix_fits(std::uint16_t width, std::uint16_t height) noexcept -> bool
+{
+    return (std::size_t{width} * height) <= MOST_MATRIX_CELLS;
+}
+
 /// The error for a client's "get", "set" or "rename" whose `control` is a
 /// number but not a whole one from 0 to MOST_CLIENT_INDEX: what the op
 /// answers for a control the entity does not have. Nothing for any other
