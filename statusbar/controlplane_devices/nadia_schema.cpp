@@ -3,6 +3,7 @@
 
 #include "statusbar/controlplane_devices/nadia_schema.hpp"
 
+#include "statusbar/controlplane/controlplane_number.hpp"
 #include "statusbar/controlplane_devices/nadia_ascii.hpp"
 #include "statusbar/safe_arith/safe_arith.hpp"
 
@@ -505,6 +506,11 @@ std::string nadia_format_value(NadiaValueKind kind, double value)
             return value != 0.0 ? "true" : "false";
         case NadiaValueKind::nanoseconds:
         case NadiaValueKind::integer:
+            // A number no long long holds is not cast to one: it is
+            // written below as the number it is.
+            if (!controlplane::double_fits<long long>(value)) {
+                break;
+            }
             snprintf(buf, sizeof buf, "%lld", static_cast<long long>(value));
             return buf;
         case NadiaValueKind::decibels:

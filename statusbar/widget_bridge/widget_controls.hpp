@@ -14,11 +14,10 @@
 // the int64/uint64 extremes, which no real control surface uses).
 
 #include "statusbar/atdecc/atdecc_aem_descriptor.hpp"
+#include "statusbar/controlplane/controlplane_number.hpp"
 #include "statusbar/sg14/inplace_vector.h"
 
-#include <concepts>
 #include <cstdint>
-#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -46,25 +45,12 @@ enum class WidgetKind : std::uint8_t
 
 [[nodiscard]] auto widget_kind_name(WidgetKind kind) noexcept -> std::string_view;
 
-/// True when the cast of @p v to the integer type T is defined: @p v, cut
-/// to a whole number, is one T holds. Never for not-a-number.
-template <std::integral T>
+/// True when the cast of @p v to a control's element type T is defined,
+/// as controlplane::double_fits() says.
+template <typename T>
 [[nodiscard]] constexpr auto element_holds(double v) noexcept -> bool
 {
-    // One past T's largest, which a double holds for every width.
-    double const past = double((std::numeric_limits<T>::max() / 2) + 1) * 2.0;
-    return (v >= double(std::numeric_limits<T>::min())) && (v < past);
-}
-
-/// True when the cast of @p v to the floating type T is defined: @p v is
-/// an infinity or no larger than T's largest. Never for not-a-number.
-template <std::floating_point T>
-[[nodiscard]] constexpr auto element_holds(double v) noexcept -> bool
-{
-    double const most = double(std::numeric_limits<T>::max());
-    bool const finite = (v >= -most) && (v <= most);
-    bool const infinite = (v == std::numeric_limits<double>::infinity()) || (v == -std::numeric_limits<double>::infinity());
-    return finite || infinite;
+    return controlplane::double_fits<T>(v);
 }
 
 /// The widget-facing projection of one CONTROL descriptor.

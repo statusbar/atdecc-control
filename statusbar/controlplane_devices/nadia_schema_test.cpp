@@ -9,6 +9,7 @@
 #include "statusbar/test/test.hpp"
 
 #include <algorithm>
+#include <limits>
 
 using namespace statusbar;
 using namespace statusbar::controlplane_devices;
@@ -270,6 +271,22 @@ TEST(nadia_schema, a_shape_past_the_point_limit_does_not_fit_and_is_not_expanded
     EXPECT_FALSE(nadia_shape_fits(deep));
     EXPECT_TRUE(nadia_points(deep).size() <= NADIA_MOST_POINTS);
     EXPECT_TRUE(build_nadia_namespace(deep).size() <= NADIA_MOST_POINTS);
+}
+
+TEST(nadia_schema, a_whole_number_kind_is_written_as_an_integer_only_when_it_is_one)
+{
+    EXPECT_TRUE(nadia_format_value(NadiaValueKind::integer, 42.0) == "42");
+    EXPECT_TRUE(nadia_format_value(NadiaValueKind::integer, 42.9) == "42");
+    EXPECT_TRUE(nadia_format_value(NadiaValueKind::integer, -42.9) == "-42");
+    EXPECT_TRUE(nadia_format_value(NadiaValueKind::nanoseconds, 500000000.0) == "500000000");
+    EXPECT_TRUE(nadia_format_value(NadiaValueKind::nanoseconds, -9223372036854775808.0) == "-9223372036854775808");
+    // No long long holds these, so none is made of them: the number is
+    // written as it is.
+    EXPECT_TRUE(nadia_format_value(NadiaValueKind::integer, 9223372036854775808.0) == "9.223372037e+18");
+    EXPECT_TRUE(nadia_format_value(NadiaValueKind::nanoseconds, 1e30) == "1e+30");
+    EXPECT_TRUE(nadia_format_value(NadiaValueKind::integer, -1e30) == "-1e+30");
+    EXPECT_TRUE(nadia_format_value(NadiaValueKind::integer, std::numeric_limits<double>::infinity()) == "inf");
+    EXPECT_TRUE(nadia_format_value(NadiaValueKind::integer, std::numeric_limits<double>::quiet_NaN()) == "nan");
 }
 
 TEST_MAIN(statusbar_controlplane_devices, nadia_schema_test)

@@ -577,4 +577,56 @@ TEST(galaxy_proxy, silent_device_is_detected_and_reconnect_requests_state_again)
 // Test Runner
 //
 
+// A device's report is text, and the text can be a number the control's
+// wire type does not hold, or no number at all. Such a report is taken not
+// to have happened: the control goes on serving what it last had.
+TEST(galaxy_proxy, a_report_the_wire_type_cannot_hold_leaves_the_served_value_as_it_was)
+{
+    FakeGalaxy fake;
+    EXPECT_TRUE(fake.start());
+    GalaxyProxyConfig config;
+    config.galaxy_host = "127.0.0.1";
+    config.galaxy_port = fake.port;
+    config.galaxy_entity_id = 0x001cabfffe00c8f0ull;
+    GalaxyProxy proxy(config);
+    EXPECT_TRUE(proxy.connect_southbound());
+    std::uint64_t now = 1;
+    for (int i = 0; (i < 100) && (fake.conn_fd < 0); ++i) {
+        proxy.poll(20, now++);
+    }
+    EXPECT_TRUE(fake.conn_fd >= 0);
+
+    auto gain = proxy.ns().adaptor.resolve("/processing/input/1/gain");
+    auto other = proxy.ns().adaptor.resolve("/processing/input/2/gain");
+    nanoavb::DescriptorId id{{0, DESCRIPTOR_CONTROL, proxy.aem().binding.address_of(*gain).descriptor_index}, 0};
+    auto const served = [&] {
+        std::array<std::uint8_t, 8> out{};
+        EXPECT_EQ(proxy.handler().on_get_descriptor_value(AEM_COMMAND_GET_CONTROL, id, {}, out), 4u);
+        return detail::decode_linear_field<float>(std::array<std::uint8_t, 4>{out[0], out[1], out[2], out[3]});
+    };
+    // Reports are taken in order, so the later one of another point having
+    // arrived says the earlier one has been dealt with.
+    auto const report = [&](std::string const& text, std::string const& marker) {
+        fake.push("/processing/input/1/gain='" + text + "'");
+        fake.push("/processing/input/2/gain='" + marker + "'");
+        for (int i = 0; (i < 50) && (proxy.mirror().value_of(*other) != marker); ++i) {
+            proxy.poll(100, now++);
+        }
+        proxy.poll(50, now++);
+        EXPECT_TRUE(proxy.mirror().value_of(*other) == marker);
+    };
+
+    report("-12", "-1");
+    EXPECT_EQ(served(), -12.f);
+    report("1e300", "-2");
+    EXPECT_EQ(served(), -12.f);
+    report("nan", "-3");
+    EXPECT_EQ(served(), -12.f);
+    report("-1e39", "-4");
+    EXPECT_EQ(served(), -12.f);
+    // The next good report is served.
+    report("-7.5", "-5");
+    EXPECT_EQ(served(), -7.5f);
+}
+
 TEST_MAIN(statusbar_galaxy_proxy, galaxy_proxy_loopback_functional_test)

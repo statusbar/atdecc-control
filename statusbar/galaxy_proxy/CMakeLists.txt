@@ -11,6 +11,7 @@ statusbar_add_module(
   statusbar-controlplane_devices
   statusbar::avb_entity
   statusbar::nanoavb
+  statusbar::safe_arith
   TESTS
   galaxy_proxy_test.cpp
   galaxy_aem_model_test.cpp

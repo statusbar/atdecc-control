@@ -8,6 +8,7 @@
 #include "statusbar/test/test.hpp"
 
 #include <cstdint>
+#include <limits>
 #include <optional>
 
 using namespace statusbar::controlplane;
@@ -60,6 +61,40 @@ TEST(controlplane_number, text_that_is_not_all_digits_is_refused)
     EXPECT_FALSE(parse_count("0x50", PORTS).has_value());
     EXPECT_FALSE(parse_count("1e3", UP_TO_A_DAY_MS).has_value());
     EXPECT_FALSE(parse_count("1.5", UP_TO_A_DAY_MS).has_value());
+}
+
+TEST(controlplane_number, a_double_fits_an_integer_type_that_holds_its_whole_part)
+{
+    EXPECT_TRUE(double_fits<std::uint8_t>(0.0) && double_fits<std::uint8_t>(255.0) && double_fits<std::uint8_t>(255.9));
+    EXPECT_FALSE(double_fits<std::uint8_t>(256.0));
+    EXPECT_FALSE(double_fits<std::uint8_t>(-1.0));
+    EXPECT_TRUE(double_fits<std::int16_t>(-32768.0) && double_fits<std::int16_t>(32767.0));
+    EXPECT_FALSE(double_fits<std::int16_t>(32768.0));
+    EXPECT_FALSE(double_fits<std::int16_t>(-32769.0));
+    EXPECT_TRUE(double_fits<std::int32_t>(2147483647.0) && double_fits<std::int32_t>(-2147483648.0));
+    EXPECT_FALSE(double_fits<std::int32_t>(2147483648.0));
+    // 2^64 is the nearest double to the largest uint64, and 2^63 to the
+    // largest int64: neither type holds its neighbour.
+    EXPECT_TRUE(double_fits<std::uint64_t>(18446744073709549568.0));
+    EXPECT_FALSE(double_fits<std::uint64_t>(18446744073709551616.0));
+    EXPECT_TRUE(double_fits<std::int64_t>(-9223372036854775808.0) && double_fits<std::int64_t>(9223372036854774784.0));
+    EXPECT_FALSE(double_fits<std::int64_t>(9223372036854775808.0));
+    EXPECT_FALSE(double_fits<long long>(1e30));
+    EXPECT_FALSE(double_fits<std::uint16_t>(std::numeric_limits<double>::infinity()));
+    EXPECT_FALSE(double_fits<std::int64_t>(-std::numeric_limits<double>::infinity()));
+    EXPECT_FALSE(double_fits<std::uint32_t>(std::numeric_limits<double>::quiet_NaN()));
+}
+
+TEST(controlplane_number, a_double_fits_a_floating_type_up_to_its_largest)
+{
+    double const inf = std::numeric_limits<double>::infinity();
+    EXPECT_TRUE(double_fits<float>(3.4e38) && double_fits<float>(-3.4e38) && double_fits<float>(0.0));
+    EXPECT_FALSE(double_fits<float>(3.5e38));
+    EXPECT_FALSE(double_fits<float>(-1e300));
+    EXPECT_TRUE(double_fits<float>(inf) && double_fits<float>(-inf));
+    EXPECT_FALSE(double_fits<float>(std::numeric_limits<double>::quiet_NaN()));
+    EXPECT_TRUE(double_fits<double>(1e308) && double_fits<double>(inf));
+    EXPECT_FALSE(double_fits<double>(std::numeric_limits<double>::quiet_NaN()));
 }
 
 TEST_MAIN(statusbar_controlplane, controlplane_number_test)

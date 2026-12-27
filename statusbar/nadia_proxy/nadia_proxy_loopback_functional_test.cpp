@@ -449,4 +449,59 @@ TEST(nadia_proxy, silent_core_is_detected_and_reconnect_requests_state_again)
     EXPECT_EQ(proxy.client().ping_count(), 3u);
 }
 
+// A Core's report is text, and the text can be a number the control's
+// wire type does not hold. Such a value is served as one that was never
+// reported: the control shows what it was authored with.
+TEST(nadia_proxy, a_report_the_wire_type_cannot_hold_is_served_as_unreported)
+{
+    FakeNadia fake;
+    EXPECT_TRUE(fake.start());
+    NadiaProxyConfig config;
+    config.nadia_host = "127.0.0.1";
+    config.nadia_port = fake.port;
+    config.nadia_entity_id = 0x000732fffe959361ull;
+    config.shape = small_shape();
+    NadiaProxy proxy(config);
+    EXPECT_TRUE(proxy.connect_southbound());
+    std::uint64_t now = 1;
+
+    auto const index_of = [&](char const* path) {
+        return proxy.aem().binding.address_of(*proxy.ns().resolve_path(path)).descriptor_index;
+    };
+    auto const delay = index_of("/input/1/delay");
+    auto const meter = index_of("/input/2/meter");
+    auto const authored_delay = proxy.encode_control(delay);
+    auto const authored_meter = proxy.encode_control(meter);
+    EXPECT_EQ(authored_delay.size(), 8u);
+    EXPECT_EQ(authored_meter.size(), 4u);
+
+    // Reports are taken in order, so the later one of another point having
+    // arrived says the earlier ones have been dealt with.
+    auto marker = proxy.ns().resolve_path("/input/1/bus/2/level");
+    fake.push("Got: Input 1 Delay = 1e30");
+    fake.push("Got: Input 2 Meter = 1e300");
+    fake.push("Got: Input 1 Bus 2 Level = -3");
+    for (int i = 0; (i < 50) && (!proxy.mirror().reported().test(*marker)); ++i) {
+        proxy.poll(100, now++);
+    }
+    proxy.poll(50, now++);
+    EXPECT_TRUE(proxy.mirror().reported().test(*marker));
+    EXPECT_TRUE(proxy.mirror().reported().test(*proxy.ns().resolve_path("/input/1/delay")));
+    EXPECT_TRUE(proxy.encode_control(delay) == authored_delay);
+    EXPECT_TRUE(proxy.encode_control(meter) == authored_meter);
+
+    // A good report is served.
+    auto marker2 = proxy.ns().resolve_path("/input/1/bus/1/level");
+    fake.push("Got: Input 1 Delay = 2000000");
+    fake.push("Got: Input 1 Bus 1 Level = -4");
+    for (int i = 0; (i < 50) && (!proxy.mirror().reported().test(*marker2)); ++i) {
+        proxy.poll(100, now++);
+    }
+    proxy.poll(50, now++);
+    auto const bytes = proxy.encode_control(delay);
+    std::array<std::uint8_t, 8> b{};
+    std::memcpy(b.data(), bytes.data(), 8);
+    EXPECT_EQ(detail::decode_linear_field<std::int64_t>(b), std::int64_t(2000000));
+}
+
 TEST_MAIN(statusbar_nadia_proxy, nadia_proxy_loopback_functional_test)

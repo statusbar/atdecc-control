@@ -6,6 +6,7 @@
 #include "statusbar/atdecc/atdecc_aecp_aem.hpp"
 #include "statusbar/atdecc/atdecc_aem_control_values.hpp"
 #include "statusbar/buffer/span_utils.hpp"
+#include "statusbar/controlplane/controlplane_number.hpp"
 #include "statusbar/controlplane_devices/nadia_ascii.hpp"
 
 #include <chrono>
@@ -108,6 +109,25 @@ double decode_element(std::uint16_t value_type, std::span<std::uint8_t const> by
     }
 }
 
+/// True when control element type @p value_type carries @p wire: the cast
+/// encode_element() makes of it is defined.
+bool element_fits(std::uint16_t value_type, double wire)
+{
+    switch (value_type) {
+        case CONTROL_LINEAR_FLOAT:
+        case CONTROL_ARRAY_FLOAT:
+            return controlplane::double_fits<float>(wire);
+        case CONTROL_LINEAR_INT32:
+        case CONTROL_ARRAY_INT32:
+            return controlplane::double_fits<std::int32_t>(wire);
+        case CONTROL_LINEAR_INT64:
+        case CONTROL_ARRAY_INT64:
+            return controlplane::double_fits<std::int64_t>(std::round(wire));
+        default:
+            return controlplane::double_fits<std::uint8_t>(wire);
+    }
+}
+
 void encode_element(std::uint16_t value_type, double value, std::span<std::uint8_t> out)
 {
     switch (value_type) {
@@ -142,6 +162,20 @@ void encode_element(std::uint16_t value_type, double value, std::span<std::uint8
 double schema_to_wire(NadiaValueKind kind, double schema)
 {
     return kind == NadiaValueKind::boolean ? (schema != 0.0 ? 255.0 : 0.0) : schema;
+}
+
+/// The value an element of type @p value_type carries for point @p h as
+/// mirrored. Nothing when the Core has not reported the point, and nothing
+/// when it reported a number the type cannot hold: the control then shows
+/// what it was authored with.
+std::optional<double> mirrored_wire(controlplane_devices::NadiaMirror const& mirror, ControlPointId h, std::uint16_t value_type)
+{
+    auto const scalar = mirror.scalar_of(h);
+    if (!scalar) {
+        return std::nullopt;
+    }
+    auto const wire = schema_to_wire(mirror.ns().kinds[h], *scalar);
+    return element_fits(value_type, wire) ? std::optional<double>{wire} : std::nullopt;
 }
 
 double wire_to_schema(NadiaValueKind kind, double wire)
@@ -316,9 +350,9 @@ std::vector<std::uint8_t> NadiaProxy::encode_control(std::uint16_t control_index
     for (std::uint16_t v = 0; v < info.count; ++v) {
         auto slot = std::span(out).subspan(std::size_t(v) * info.element_size, info.element_size);
         auto bound = aem_.binding.resolve(AemRef{0, DESCRIPTOR_CONTROL, control_index, v});
-        std::optional<double> scalar = bound ? mirror_.scalar_of(*bound) : std::nullopt;
-        if (scalar) {
-            encode_element(info.value_type, schema_to_wire(mirror_.ns().kinds[*bound], *scalar), slot);
+        std::optional<double> wire = bound ? mirrored_wire(mirror_, *bound, info.value_type) : std::nullopt;
+        if (wire) {
+            encode_element(info.value_type, *wire, slot);
             continue;
         }
         auto const at = current_field_offset(info.value_type, info.element_size, v);

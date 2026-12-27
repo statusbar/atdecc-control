@@ -8,8 +8,10 @@
 #include "statusbar/galaxy_proxy/galaxy_aem_model.hpp"
 #include "statusbar/galaxy_proxy/galaxy_proxy_handler.hpp"
 #include "statusbar/nanoavb/nanoavb_aem_descriptor_storage_handler.hpp"
+#include "statusbar/safe_arith/safe_arith.hpp"
 #include "statusbar/sm/sm_core.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -51,6 +53,13 @@ namespace statusbar::galaxy_proxy {
 constexpr std::uint64_t derive_proxy_entity_id(std::uint64_t galaxy_entity_id)
 {
     return 0x70B3D5EDC2000000ull | (galaxy_entity_id & 0xFFFFFFull);
+}
+
+/// True when a SET_CONTROL value body of @p octets holds the @p count
+/// values of @p element_size octets each that the control has.
+[[nodiscard]] constexpr bool control_values_fit(std::size_t octets, std::uint16_t count, std::size_t element_size) noexcept
+{
+    return can_multiply(std::size_t{count}, element_size) && ((std::size_t{count} * element_size) <= octets);
 }
 
 struct GalaxyProxyConfig
@@ -136,6 +145,21 @@ class GalaxyProxy
     };
 
     std::uint8_t on_northbound_control(std::uint16_t control_index, std::span<std::uint8_t const> values);
+    /// The status that refuses a northbound write of @p values to control
+    /// @p control_index before any value of it is read: no such control, or
+    /// fewer octets than the control's values take. AEM_STATUS_SUCCESS when
+    /// the values may be read.
+    std::uint8_t northbound_write_refusal(std::uint16_t control_index, std::span<std::uint8_t const> values) const;
+    /// True when the mirrored value of point @p h is a number an element
+    /// of type @p value_type holds.
+    bool mirrored_element_fits(std::uint16_t value_type, controlplane::ControlPointId h) const;
+    /// True when every mirrored value of control @p control_index is a
+    /// number the control's element type holds. A control with a value
+    /// that is none keeps what it last stored: the device's report of it
+    /// is taken not to have happened.
+    bool mirrored_control_fits(std::uint16_t control_index) const;
+    /// The same for cell @p cell of matrix @p matrix_index.
+    bool mirrored_cell_fits(std::uint16_t matrix_index, std::uint16_t cell) const;
     std::uint8_t on_northbound_matrix(std::uint16_t matrix_index, nanoavb::DescriptorStorageHandler::MatrixWrite const& w);
     std::uint8_t on_northbound_selector(std::uint16_t selector_index, atdecc::aem::SignalSource const& source);
     bool send_southbound_set(controlplane::ControlPointId h, double value);

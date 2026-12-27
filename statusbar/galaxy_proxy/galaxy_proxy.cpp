@@ -6,6 +6,7 @@
 #include "statusbar/atdecc/atdecc_aecp_aem.hpp"
 #include "statusbar/atdecc/atdecc_aem_control_values.hpp"
 #include "statusbar/buffer/span_utils.hpp"
+#include "statusbar/controlplane/controlplane_number.hpp"
 #include "statusbar/controlplane_devices/galaxy_ascii.hpp"
 
 #include <chrono>
@@ -125,6 +126,21 @@ void encode_element(std::uint16_t value_type, double value, std::vector<std::uin
     }
 }
 
+/// True when control element type @p value_type carries @p wire: the cast
+/// encode_element() makes of it is defined.
+bool element_fits(std::uint16_t value_type, double wire)
+{
+    switch (value_type) {
+        case CONTROL_LINEAR_FLOAT:
+        case CONTROL_ARRAY_FLOAT:
+            return controlplane::double_fits<float>(wire);
+        case CONTROL_LINEAR_INT16:
+            return controlplane::double_fits<std::int16_t>(wire);
+        default:
+            return controlplane::double_fits<std::uint8_t>(wire);
+    }
+}
+
 /// A boolean's AEM representation is 0/255; the GALAXY's is true/false.
 double wire_to_schema_value(GalaxyNamespace const& ns, ControlPointId h, double wire)
 {
@@ -206,7 +222,8 @@ std::optional<SignalSource> mirrored_selector_source(
         return std::nullopt;
     }
     auto const mode = mirrored_value(mirror, *bound);
-    if ((mode < 0.0) || (mode >= double(GALAXY_INPUT_MODE_COUNT))) {
+    bool const listed = (mode >= 0.0) && (mode < double(GALAXY_INPUT_MODE_COUNT));
+    if (!listed) {
         return std::nullopt;
     }
     return galaxy_input_mode_source(std::uint16_t(mode));
@@ -340,6 +357,40 @@ bool GalaxyProxy::send_southbound_set(ControlPointId h, double value)
     return true;
 }
 
+std::uint8_t GalaxyProxy::northbound_write_refusal(std::uint16_t control_index, std::span<std::uint8_t const> values) const
+{
+    if (control_index >= control_info_.size()) {
+        return AEM_STATUS_NO_SUCH_DESCRIPTOR;
+    }
+    auto const& info = control_info_[control_index];
+    return control_values_fit(values.size(), info.count, info.element_size) ? AEM_STATUS_SUCCESS : AEM_STATUS_BAD_ARGUMENTS;
+}
+
+bool GalaxyProxy::mirrored_element_fits(std::uint16_t value_type, ControlPointId h) const
+{
+    return element_fits(value_type, schema_to_wire_value(mirror_.ns(), h, mirrored_value(mirror_, h)));
+}
+
+bool GalaxyProxy::mirrored_control_fits(std::uint16_t control_index) const
+{
+    auto const& info = control_info_[control_index];
+    bool fits = true;
+    for (std::uint16_t v = 0; v < info.count; ++v) {
+        auto const bound = aem_.binding.resolve(AemRef{0, DESCRIPTOR_CONTROL, control_index, v});
+        fits = fits && ((!bound) || mirrored_element_fits(info.value_type, *bound));
+    }
+    return fits;
+}
+
+bool GalaxyProxy::mirrored_cell_fits(std::uint16_t matrix_index, std::uint16_t cell) const
+{
+    if (matrix_index >= matrix_value_types_.size()) {
+        return false;
+    }
+    auto const bound = aem_.binding.resolve(AemRef{0, DESCRIPTOR_MATRIX, matrix_index, cell});
+    return (!bound) || mirrored_element_fits(matrix_value_types_[matrix_index], *bound);
+}
+
 std::uint8_t GalaxyProxy::on_northbound_control(std::uint16_t control_index, std::span<std::uint8_t const> values)
 {
     if (applying_southbound_) {
@@ -350,8 +401,8 @@ std::uint8_t GalaxyProxy::on_northbound_control(std::uint16_t control_index, std
         // into a spurious :recall_snapshot.
         return AEM_STATUS_SUCCESS;
     }
-    if (control_index >= control_info_.size()) {
-        return AEM_STATUS_NO_SUCH_DESCRIPTOR;
+    if (auto const refusal = northbound_write_refusal(control_index, values); refusal != AEM_STATUS_SUCCESS) {
+        return refusal;
     }
     auto const& info = control_info_[control_index];
     auto const& ns = mirror_.ns();
@@ -567,7 +618,9 @@ int GalaxyProxy::poll(unsigned timeout_ms, std::uint64_t now_ns)
     for (std::uint16_t idx = 0; idx < dirty_controls_.size(); ++idx) {
         if (dirty_controls_[idx]) {
             dirty_controls_[idx] = false;
-            apply_southbound_control(idx, now_ns);
+            if (mirrored_control_fits(idx)) {
+                apply_southbound_control(idx, now_ns);
+            }
         }
     }
     for (std::uint16_t idx = 0; idx < dirty_selectors_.size(); ++idx) {
@@ -577,7 +630,9 @@ int GalaxyProxy::poll(unsigned timeout_ms, std::uint64_t now_ns)
         }
     }
     for (auto const& [matrix_index, cell] : dirty_matrix_cells_) {
-        apply_southbound_matrix_cell(matrix_index, cell);
+        if (mirrored_cell_fits(matrix_index, cell)) {
+            apply_southbound_matrix_cell(matrix_index, cell);
+        }
     }
     dirty_matrix_cells_.clear();
     return lines;
