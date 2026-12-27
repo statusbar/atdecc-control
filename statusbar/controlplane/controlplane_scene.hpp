@@ -60,7 +60,7 @@ struct SceneResolution
     Scene scene;
     std::string model_id;              ///< the file's "# model" header, "" if absent
     std::vector<std::string> missing;  ///< file addresses the adaptor cannot resolve
-    std::size_t matched = 0;           ///< addresses resolved into the mask
+    std::size_t matched = 0;           ///< points of the mask: a point many lines name is matched once
 };
 
 /// Parses and resolves a scene file against an address space. Unmatched

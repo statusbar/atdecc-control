@@ -127,6 +127,24 @@ TEST(scene, text_round_trip_and_resolution_report)
     EXPECT_TRUE(partial.missing[0] == "/input/9/gain");
 }
 
+// A scene file may name one point on many lines. The point is matched once,
+// with the last value, so the count of matches never passes the points
+// there are and what is left unmatched is never below none.
+TEST(scene, a_point_named_many_times_is_matched_once)
+{
+    Virtual v;
+    std::string text = "# statusbar-scene v1\n# name twice\n";
+    for (int line = 0; line < 100; ++line) {
+        text += "/input/1/gain\t" + std::to_string(-line) + "\n";
+    }
+    auto const resolved = scene_from_text(text, v.adaptor);
+    EXPECT_EQ(resolved.matched, 1u);
+    EXPECT_EQ(resolved.scene.mask.count(), 1u);
+    EXPECT_TRUE(resolved.matched <= v.adaptor.handle_space());
+    EXPECT_EQ(resolved.missing.size(), 0u);
+    EXPECT_EQ(value_double(resolved.scene.values[0]), -99.0);
+}
+
 //
 // Test Runner
 //

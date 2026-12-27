@@ -224,7 +224,7 @@ int validate_scene(GalaxyNamespace const& ns, std::string const& text)
         resolved.model_id.empty() ? "-" : resolved.model_id.c_str(),
         resolved.matched,
         resolved.missing.size(),
-        ns.size() - resolved.matched);
+        resolved.scene.mask.size() - resolved.scene.mask.count());
     for (auto const& m : resolved.missing) {
         printf("missing: %s\n", m.c_str());
     }

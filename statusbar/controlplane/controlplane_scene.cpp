@@ -102,13 +102,13 @@ void read_scene_header(std::string_view line, SceneResolution& out)
 }
 
 /// Stores the value @p text of control point @p h in the scene and counts
-/// the match.
+/// the match: once for a point, however many lines name it.
 void store_scene_value(SceneResolution& out, ControlPointId h, std::string_view text)
 {
     auto value_text = std::string(text);
+    out.matched += out.scene.mask.test(h) ? 0U : 1U;
     out.scene.mask.set(h);
     out.scene.values[h] = value_bits(std::strtod(value_text.c_str(), nullptr));
-    ++out.matched;
 }
 
 /// Reads one "path<TAB>value" line; a line without a tab, or with a path
