@@ -211,8 +211,10 @@ void set_linear_kind(DescriptorControl const& d, bool integral, ControlProjectio
     // convention, step == span) is a toggle; a handful of steps
     // (a mode, a slope, a delay type) is a select over the grid.
     if ((out.count == 1) && integral && (out.step > 0.0) && (out.maximum > out.minimum)) {
+        // Steps are counted only when a select could show them: a range
+        // and a step can come to more than any integer counts.
         double const steps = (out.maximum - out.minimum) / out.step;
-        bool const exact = std::abs(steps - std::round(steps)) < 1e-9;
+        bool const exact = (steps < double(MAX_SELECT_STATES)) && (std::abs(steps - std::round(steps)) < 1e-9);
         auto const states = exact ? std::llround(steps) + 1 : 0;
         if (states == 2) {
             out.kind = WidgetKind::toggle;
@@ -397,7 +399,9 @@ auto linear_value_fits(DescriptorControl const& d, std::size_t i, double v) -> b
     if (std::isnan(v) || (v < double(entry->minimum())) || (v > double(entry->maximum()))) {
         return false;
     }
-    return true;
+    // The range is tested as doubles, and the nearest double to the largest
+    // 64-bit integer is one past it.
+    return element_holds<T>(v);
 }
 
 /// Encodes @p values as the elements of a linear control of type T,
@@ -450,7 +454,7 @@ auto encode_selector_as(DescriptorControl const& d, double v, ControlBody& out) 
     if (!view.has_value()) {
         return false;
     }
-    if (!option_listed(view->options, v)) {
+    if ((!element_holds<T>(v)) || (!option_listed(view->options, v))) {
         return false;
     }
     append_element<T>(out, v);
@@ -581,6 +585,9 @@ auto encode_linear_element(std::uint16_t value_type, double value)
     statusbar::sg14::inplace_vector<std::uint8_t, 8> out;
     bool ok = false;
     (void)dispatch_element_type(value_type, [&]<typename T>() {
+        if (!element_holds<T>(value)) {
+            return;
+        }
         std::array<std::uint8_t, sizeof(T)> b{};
         detail::encode_linear_field(T(value), b);
         for (auto const byte : b) {

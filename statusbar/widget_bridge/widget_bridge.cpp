@@ -1837,11 +1837,12 @@ auto source_action(Eui64 const& id, WidgetSpec const& spec, SignalSource const& 
 auto selector_set_action(Eui64 const& id, WidgetSpec const& spec, std::span<double const> const values) -> SetOutcome
 {
     // The value is an index into the authored source list.
-    if ((values.size() != 1) || (values[0] < 0.0) || (values[0] >= double(spec.sources.size())) ||
-        (values[0] != double(std::int64_t(values[0])))) {
+    auto const last = std::int64_t(spec.sources.size()) - 1;
+    auto const index = (values.size() == 1) ? whole_number(values[0], 0, last) : std::nullopt;
+    if (!index.has_value()) {
         return std::unexpected{"not an authored source index"};
     }
-    return source_action(id, spec, spec.sources[std::size_t(values[0])]);
+    return source_action(id, spec, spec.sources[std::size_t(*index)]);
 }
 
 /// A client's "set" of control @p spec.

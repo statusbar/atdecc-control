@@ -152,6 +152,116 @@ TEST(widget_bridge, encode_takes_values_in_range_and_listed_options_only)
     EXPECT_TRUE(!encoded(selector, {}).has_value());
 }
 
+// A value reaches a control as a double, and a double can hold what the control's element type
+// cannot: 2^64 is the nearest double to the largest uint64, and it is no uint64. A value the element
+// type does not hold gives no body, whatever range the descriptor states.
+TEST(widget_bridge, encode_gives_no_body_for_a_value_the_element_type_cannot_hold)
+{
+    auto const encoded = [&](DescriptorControl const& d, std::vector<double> const& values) {
+        auto const body = encode_control_values(d, values);
+        return body.has_value() ? std::optional{std::vector<uint8_t>(body->begin(), body->end())} : std::nullopt;
+    };
+    std::array<LinearValueEntry<uint64_t>, 1> wide{};
+    wide[0].set_minimum(0);
+    wide[0].set_maximum(std::numeric_limits<uint64_t>::max());
+    wide[0].set_step(1);
+    DescriptorControl linear{};
+    EXPECT_TRUE(init_linear<uint64_t>(linear, std::span<LinearValueEntry<uint64_t> const>{wide}));
+    EXPECT_TRUE(!encoded(linear, {18446744073709551616.0}).has_value());
+    EXPECT_TRUE(!encoded(linear, {1e30}).has_value());
+    EXPECT_TRUE(!encoded(linear, {std::numeric_limits<double>::infinity()}).has_value());
+    // The largest double below 2^64 is a uint64.
+    EXPECT_TRUE(
+        encoded(linear, {18446744073709549568.0}) == (std::vector<uint8_t>{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xF8, 0x00}));
+
+    std::array<LinearValueEntry<int64_t>, 1> wide_signed{};
+    wide_signed[0].set_minimum(std::numeric_limits<int64_t>::min());
+    wide_signed[0].set_maximum(std::numeric_limits<int64_t>::max());
+    wide_signed[0].set_step(1);
+    DescriptorControl linear_signed{};
+    EXPECT_TRUE(init_linear<int64_t>(linear_signed, std::span<LinearValueEntry<int64_t> const>{wide_signed}));
+    EXPECT_TRUE(!encoded(linear_signed, {9223372036854775808.0}).has_value());
+    EXPECT_TRUE(
+        encoded(linear_signed, {-9223372036854775808.0}) == (std::vector<uint8_t>{0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}));
+
+    SelectorView<uint64_t> view{};
+    view.current = 1;
+    view.default_value = 1;
+    view.options = {1, std::numeric_limits<uint64_t>::max()};
+    DescriptorControl selector{};
+    EXPECT_TRUE(init_selector<uint64_t>(selector, view));
+    EXPECT_TRUE(!encoded(selector, {18446744073709551616.0}).has_value());
+    EXPECT_TRUE(encoded(selector, {1.0}).has_value());
+
+    EXPECT_TRUE(!encode_linear_element(CONTROL_LINEAR_UINT64, 18446744073709551616.0).has_value());
+    EXPECT_TRUE(!encode_linear_element(CONTROL_LINEAR_INT8, 128.0).has_value());
+    EXPECT_TRUE(!encode_linear_element(CONTROL_LINEAR_FLOAT, 1e300).has_value());
+    EXPECT_TRUE(encode_linear_element(CONTROL_LINEAR_FLOAT, -90.0).has_value());
+    EXPECT_TRUE(encode_linear_element(CONTROL_LINEAR_INT8, -128.0).has_value());
+}
+
+TEST(widget_bridge, element_holds_says_when_a_cast_to_the_element_type_is_defined)
+{
+    EXPECT_TRUE(element_holds<uint8_t>(0.0) && element_holds<uint8_t>(255.0) && element_holds<uint8_t>(255.9));
+    EXPECT_FALSE(element_holds<uint8_t>(256.0));
+    EXPECT_FALSE(element_holds<uint8_t>(-1.0));
+    EXPECT_TRUE(element_holds<int8_t>(-128.0) && element_holds<int8_t>(127.0));
+    EXPECT_FALSE(element_holds<int8_t>(128.0));
+    EXPECT_FALSE(element_holds<int8_t>(-129.0));
+    EXPECT_TRUE(element_holds<int32_t>(2147483647.0) && element_holds<int32_t>(-2147483648.0));
+    EXPECT_FALSE(element_holds<int32_t>(2147483648.0));
+    EXPECT_TRUE(element_holds<uint64_t>(18446744073709549568.0));
+    EXPECT_FALSE(element_holds<uint64_t>(18446744073709551616.0));
+    EXPECT_TRUE(element_holds<int64_t>(-9223372036854775808.0) && element_holds<int64_t>(9223372036854774784.0));
+    EXPECT_FALSE(element_holds<int64_t>(9223372036854775808.0));
+    double const inf = std::numeric_limits<double>::infinity();
+    double const nan = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_FALSE(element_holds<uint16_t>(inf));
+    EXPECT_FALSE(element_holds<int64_t>(-inf));
+    EXPECT_FALSE(element_holds<uint32_t>(nan));
+    EXPECT_TRUE(element_holds<float>(3.4e38) && element_holds<float>(-3.4e38) && element_holds<float>(0.0));
+    EXPECT_FALSE(element_holds<float>(3.5e38));
+    EXPECT_FALSE(element_holds<float>(-1e300));
+    EXPECT_TRUE(element_holds<float>(inf) && element_holds<float>(-inf));
+    EXPECT_FALSE(element_holds<float>(nan));
+    EXPECT_TRUE(element_holds<double>(1e308) && element_holds<double>(inf));
+    EXPECT_FALSE(element_holds<double>(nan));
+}
+
+// A control whose range and step come to more steps than any integer counts is a slider: the steps
+// are counted only when they are few enough to be a select.
+TEST(widget_bridge, a_control_with_more_steps_than_can_be_counted_is_a_slider)
+{
+    std::array<LinearValueEntry<uint64_t>, 1> wide{};
+    wide[0].set_minimum(0);
+    wide[0].set_maximum(std::numeric_limits<uint64_t>::max());
+    wide[0].set_step(1);
+    DescriptorControl most_steps{};
+    EXPECT_TRUE(init_linear<uint64_t>(most_steps, std::span<LinearValueEntry<uint64_t> const>{wide}));
+    auto const shown = project_control(most_steps);
+    EXPECT_TRUE(shown.kind == WidgetKind::slider);
+    EXPECT_TRUE(shown.options.empty());
+
+    // The grids that are counted still are: 0..15 is a select of 16, 0..16 is a slider.
+    std::array<LinearValueEntry<uint8_t>, 1> grid{};
+    grid[0].set_minimum(0);
+    grid[0].set_maximum(15);
+    grid[0].set_step(1);
+    DescriptorControl sixteen{};
+    EXPECT_TRUE(init_linear<uint8_t>(sixteen, std::span<LinearValueEntry<uint8_t> const>{grid}));
+    EXPECT_TRUE(project_control(sixteen).kind == WidgetKind::select);
+    EXPECT_EQ(project_control(sixteen).options.size(), 16u);
+    grid[0].set_maximum(16);
+    DescriptorControl seventeen{};
+    EXPECT_TRUE(init_linear<uint8_t>(seventeen, std::span<LinearValueEntry<uint8_t> const>{grid}));
+    EXPECT_TRUE(project_control(seventeen).kind == WidgetKind::slider);
+    grid[0].set_maximum(255);
+    grid[0].set_step(255);
+    DescriptorControl two{};
+    EXPECT_TRUE(init_linear<uint8_t>(two, std::span<LinearValueEntry<uint8_t> const>{grid}));
+    EXPECT_TRUE(project_control(two).kind == WidgetKind::toggle);
+}
+
 // A "get", a "set" and a "rename" name their control by a number. One that is no descriptor index
 // gets the answer the op gives for a control the entity does not have; every other message gets none
 // here and goes on to its handler.
