@@ -28,6 +28,7 @@
 #include "statusbar/nadia_proxy/nadia_proxy.hpp"
 #include "statusbar/nanoavb/nanoavb_controller.hpp"
 #include "statusbar/net/net_rawnet.hpp"
+#include "statusbar/text/text_number.hpp"
 
 #include <array>
 #include <chrono>
@@ -181,7 +182,12 @@ int main(int argc, char** argv)
     }
     NadiaProxyConfig config;
     config.nadia_host = argv[1];
-    config.nadia_entity_id = std::strtoull(argv[2], nullptr, 16);
+    auto const entity_id = text::whole_number<std::uint64_t>(argv[2], text::Digits::hex);
+    if (!entity_id) {
+        fprintf(stderr, "'%s' is not an entity ID in hex digits\n", argv[2]);
+        return usage();
+    }
+    config.nadia_entity_id = *entity_id;
     std::string interface_name = argv[3];
     bool have_shape = false;
     bool discover = false;

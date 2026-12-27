@@ -45,6 +45,7 @@
 #include "statusbar/nanoavb/nanoavb_controller.hpp"
 #include "statusbar/net/net_message_reactor.hpp"
 #include "statusbar/net/net_rawnet.hpp"
+#include "statusbar/text/text_number.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -636,13 +637,27 @@ int crawl(char const* interface_name, Eui64 target, std::vector<nanoavb::AemRawD
     return exit_code;
 }
 
+/// The entity that @p given names in hex digits; nothing, with the reason printed, for any other text.
+std::optional<Eui64> entity_named(char const* given)
+{
+    auto const entity_id = text::whole_number<std::uint64_t>(given, text::Digits::hex);
+    if (!entity_id) {
+        fprintf(stderr, "'%s' is not an entity ID in hex digits\n", given);
+        return std::nullopt;
+    }
+    return eui64_from(*entity_id);
+}
+
 /// Crawls the entity the command line names and verifies what it
 /// answered against @p generated and the store.
 int crawl_and_verify(char** argv, std::vector<nanoavb::AemRawDescriptor> const& generated, bool foreign)
 {
-    auto const target = eui64_from(std::strtoull(argv[2], nullptr, 16));
+    auto const target = entity_named(argv[2]);
+    if (!target) {
+        return 2;
+    }
     std::vector<nanoavb::AemRawDescriptor> wire;
-    if (int const rc = crawl(argv[1], target, wire); rc != 0) {
+    if (int const rc = crawl(argv[1], *target, wire); rc != 0) {
         return rc;
     }
     printf("crawled %zu descriptors\n", wire.size());

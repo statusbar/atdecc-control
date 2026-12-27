@@ -86,6 +86,18 @@ TEST(widget_bridge_options, an_option_without_its_value_breaks_the_usage)
     EXPECT_FALSE(parse({"--offline-store", "/store"}).has_value());
 }
 
+TEST(widget_bridge_options, a_controller_id_that_is_not_hex_digits_breaks_the_usage)
+{
+    EXPECT_FALSE(parse({"eth0", "--controller-id", "zz"}).has_value());
+    EXPECT_FALSE(parse({"eth0", "--controller-id", "70:b3:d5:ed:c2:10:00:02"}).has_value());
+    EXPECT_FALSE(parse({"eth0", "--controller-id", "70B3D5EDC2100002 "}).has_value());
+    EXPECT_FALSE(parse({"eth0", "--controller-id", "170B3D5EDC2100002"}).has_value());
+    EXPECT_FALSE(parse({"eth0", "--controller-id", ""}).has_value());
+    auto const prefixed = parse({"eth0", "--controller-id", "0x70b3d5edc2100002"});
+    EXPECT_TRUE(prefixed.has_value());
+    EXPECT_TRUE(prefixed.value_or(BridgeOptions{}).controller_id_bits == 0x70B3D5EDC2100002ULL);
+}
+
 TEST(widget_bridge_options, a_port_that_is_not_a_number_from_1_to_65535_breaks_the_usage)
 {
     EXPECT_TRUE(parse({"eth0", "--port", "1"}).has_value());

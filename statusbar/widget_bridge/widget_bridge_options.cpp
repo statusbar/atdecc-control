@@ -3,6 +3,8 @@
 
 #include "statusbar/widget_bridge/widget_bridge_options.hpp"
 
+#include "statusbar/text/text_number.hpp"
+
 #include <charconv>
 #include <cstdlib>
 #include <format>
@@ -66,14 +68,15 @@ auto take_port(Arguments& args, std::uint16_t& into) -> bool
     return port.has_value();
 }
 
-/// An entity ID in hex taken from @p args into @p into. False when there is none.
+/// An entity ID in hex taken from @p args into @p into. False when there is none, and when it is not
+/// hex digits that 64 bits hold, with or without "0x" before them.
 auto take_hex64(Arguments& args, std::uint64_t& into) -> bool
 {
     char const* const value = args.take();
-    if (value != nullptr) {
-        into = std::strtoull(value, nullptr, 16);
-    }
-    return value != nullptr;
+    std::string_view const text{value == nullptr ? std::string_view{} : std::string_view{value}};
+    auto const id = statusbar::text::whole_number<std::uint64_t>(text, statusbar::text::Digits::hex);
+    into = id.value_or(into);
+    return id.has_value();
 }
 
 /// The options that say what is served and where. Nothing when @p arg is not one of them.
