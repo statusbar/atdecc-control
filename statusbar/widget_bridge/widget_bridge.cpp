@@ -177,19 +177,37 @@ void WidgetBridge::carry_out(ModelOutput const& output, std::int64_t now_ns)
     }
 }
 
+namespace {
+
+/// The stream a message names by the entity at @p entity_key and the
+/// unique id at @p uid_key; nothing when either is missing or the unique id
+/// is not a whole number from 0 to MOST_CLIENT_INDEX.
+auto endpoint_of(JsonMessage const& msg, std::string_view entity_key, std::string_view uid_key) -> std::optional<Endpoint>
+{
+    auto const entity = msg.hex64_of(entity_key);
+    auto const uid = msg.whole_of(uid_key, 0, MOST_CLIENT_INDEX);
+    if ((!entity.has_value()) || (!uid.has_value())) {
+        return std::nullopt;
+    }
+    return Endpoint{Eui64{}.from_uint64(*entity), std::uint16_t(*uid)};
+}
+
+}  // namespace
+
 auto WidgetBridge::connection_request(std::size_t slot, JsonMessage const& msg) -> std::optional<ConnectionRequest>
 {
-    auto const listener = msg.hex64_of("listener");
-    auto const listener_uid = msg.number_of("l_uid");
-    if ((!listener.has_value()) || (!listener_uid.has_value())) {
+    auto const listener = endpoint_of(msg, "listener", "l_uid");
+    // A request may leave the talker's stream out, and then it is stream 0.
+    auto const talker_uid =
+        (msg.find("t_uid") == nullptr) ? std::optional<std::int64_t>{0} : msg.whole_of("t_uid", 0, MOST_CLIENT_INDEX);
+    if ((!listener.has_value()) || (!talker_uid.has_value())) {
         return std::nullopt;
     }
     return ConnectionRequest{
         .slot = slot,
         .req = std::string{msg.string_of("req").value_or("")},
-        .talker =
-            Endpoint{Eui64{}.from_uint64(msg.hex64_of("talker").value_or(0)), std::uint16_t(msg.number_of("t_uid").value_or(0))},
-        .listener = Endpoint{Eui64{}.from_uint64(*listener), std::uint16_t(*listener_uid)}};
+        .talker = Endpoint{Eui64{}.from_uint64(msg.hex64_of("talker").value_or(0)), std::uint16_t(*talker_uid)},
+        .listener = *listener};
 }
 
 auto WidgetBridge::handle_connection_op(std::size_t slot, JsonMessage const& msg) -> bool
@@ -1642,11 +1660,27 @@ auto WidgetBridge::address_of(JsonMessage const& msg) -> WidgetAddress
     return d == "sel" ? WidgetAddress::selector : (d == "mx" ? WidgetAddress::matrix : WidgetAddress::control);
 }
 
+auto client_control_refusal(JsonMessage const& msg) -> std::optional<std::string_view>
+{
+    constexpr std::array<std::string_view, 3> CONTROL_OPS{"get", "set", "rename"};
+    auto const op = msg.string_of("op").value_or("");
+    auto const control = msg.number_of("control");
+    bool const named = control.has_value() && std::ranges::contains(CONTROL_OPS, op);
+    if ((!named) || whole_number(*control, 0, MOST_CLIENT_INDEX).has_value()) {
+        return std::nullopt;
+    }
+    return (op == "rename") ? "unknown widget" : "unknown control";
+}
+
 void WidgetBridge::handle_widget_op(std::size_t slot, JsonMessage const& msg)
 {
+    if (auto const refusal = client_control_refusal(msg); refusal.has_value()) {
+        send_to(slot, message_error(*refusal, Eui64{}.from_uint64(msg.hex64_of("entity").value_or(0)), -1));
+        return;
+    }
     auto const op = msg.string_of("op").value_or("");
     auto const entity = msg.hex64_of("entity");
-    auto const control = msg.number_of("control");
+    auto const control = msg.whole_of("control", 0, MOST_CLIENT_INDEX);
     auto const address = address_of(msg);
 
     if (op == "refresh") {
@@ -1657,12 +1691,13 @@ void WidgetBridge::handle_widget_op(std::size_t slot, JsonMessage const& msg)
         group_target.from_uint64(*entity);
         handle_client_group(slot, group_target, std::string(*msg.string_of("group")), op == "open");
     } else if ((op == "get") && entity.has_value() && control.has_value()) {
-        handle_client_get(slot, *entity, std::int64_t(*control), address, 0);
+        handle_client_get(slot, *entity, *control, address, 0);
     } else if ((op == "set") && entity.has_value() && control.has_value() && (msg.array_of("values") != nullptr)) {
-        auto const cell = std::int64_t(msg.number_of("at").value_or(-1.0));
-        handle_client_set(slot, *entity, std::int64_t(*control), address, cell, msg.array_of("values")->numbers, 0);
+        // No matrix has a cell -1: that stands for no cell and for a number that is no cell.
+        auto const cell = msg.whole_of("at", 0, MOST_MATRIX_CELL).value_or(-1);
+        handle_client_set(slot, *entity, *control, address, cell, msg.array_of("values")->numbers, 0);
     } else if ((op == "rename") && entity.has_value() && control.has_value() && msg.string_of("name").has_value()) {
-        handle_client_rename(slot, *entity, std::int64_t(*control), address, *msg.string_of("name"), 0);
+        handle_client_rename(slot, *entity, *control, address, *msg.string_of("name"), 0);
     } else {
         send_to(slot, message_error("unknown or incomplete op", Eui64{}, -1));
     }

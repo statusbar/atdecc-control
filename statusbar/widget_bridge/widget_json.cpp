@@ -399,6 +399,12 @@ std::optional<double> JsonMessage::number_of(std::string_view key) const noexcep
     return f->number_value;
 }
 
+std::optional<std::int64_t> JsonMessage::whole_of(std::string_view key, std::int64_t least, std::int64_t most) const noexcept
+{
+    auto const number = number_of(key);
+    return number.has_value() ? whole_number(*number, least, most) : std::nullopt;
+}
+
 std::optional<std::uint64_t> JsonMessage::hex64_of(std::string_view key) const noexcept
 {
     auto const s = string_of(key);

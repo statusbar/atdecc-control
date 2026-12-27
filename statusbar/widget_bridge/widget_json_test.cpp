@@ -123,6 +123,53 @@ TEST(widget_json, hex64_rejects_malformed)
     EXPECT_FALSE(msg->hex64_of("missing").has_value());
 }
 
+TEST(widget_json, a_whole_number_in_range_is_taken)
+{
+    EXPECT_EQ(whole_number(0.0, 0, 65535), std::optional<std::int64_t>{0});
+    EXPECT_EQ(whole_number(-0.0, 0, 65535), std::optional<std::int64_t>{0});
+    EXPECT_EQ(whole_number(65535.0, 0, 65535), std::optional<std::int64_t>{65535});
+    EXPECT_EQ(whole_number(-1.0, -1, 10), std::optional<std::int64_t>{-1});
+    EXPECT_EQ(whole_number(4294836224.0, 0, 4294836224), std::optional<std::int64_t>{4294836224});
+    EXPECT_EQ(whole_number(9007199254740992.0, INT64_MIN, INT64_MAX), std::optional<std::int64_t>{WHOLE_NUMBER_LIMIT});
+    EXPECT_EQ(whole_number(-9007199254740992.0, INT64_MIN, INT64_MAX), std::optional<std::int64_t>{-WHOLE_NUMBER_LIMIT});
+}
+
+TEST(widget_json, a_number_that_is_not_whole_or_not_in_range_is_not_taken)
+{
+    // 65536 is 0 in 16 bits, and 0.5 is 0 once it is cut.
+    EXPECT_FALSE(whole_number(65536.0, 0, 65535).has_value());
+    EXPECT_FALSE(whole_number(-1.0, 0, 65535).has_value());
+    EXPECT_FALSE(whole_number(0.5, 0, 65535).has_value());
+    EXPECT_FALSE(whole_number(-0.5, 0, 65535).has_value());
+    EXPECT_FALSE(whole_number(65534.999, 0, 65535).has_value());
+    // No integer type holds these: the cast is never made.
+    EXPECT_FALSE(whole_number(1e30, 0, 65535).has_value());
+    EXPECT_FALSE(whole_number(-1e30, 0, 65535).has_value());
+    EXPECT_FALSE(whole_number(std::numeric_limits<double>::infinity(), 0, 65535).has_value());
+    EXPECT_FALSE(whole_number(-std::numeric_limits<double>::infinity(), 0, 65535).has_value());
+    EXPECT_FALSE(whole_number(std::numeric_limits<double>::quiet_NaN(), 0, 65535).has_value());
+    // The widest range ends where a double stops holding every whole number.
+    EXPECT_FALSE(whole_number(9007199254740994.0, INT64_MIN, INT64_MAX).has_value());
+    EXPECT_FALSE(whole_number(9223372036854775808.0, INT64_MIN, INT64_MAX).has_value());
+    EXPECT_FALSE(whole_number(-9223372036854775808.0, INT64_MIN, INT64_MAX).has_value());
+    EXPECT_FALSE(whole_number(1e30, INT64_MIN, INT64_MAX).has_value());
+    EXPECT_FALSE(whole_number(std::numeric_limits<double>::quiet_NaN(), INT64_MIN, INT64_MAX).has_value());
+}
+
+TEST(widget_json, whole_of_reads_a_field_as_a_whole_number_in_range)
+{
+    auto const msg = json_scan(R"({"control":7,"big":70000,"half":0.5,"huge":1e30,"name":"7","below":-1})");
+    EXPECT_TRUE(msg.has_value());
+    EXPECT_EQ(msg->whole_of("control", 0, 65535), std::optional<std::int64_t>{7});
+    EXPECT_FALSE(msg->whole_of("big", 0, 65535).has_value());
+    EXPECT_FALSE(msg->whole_of("half", 0, 65535).has_value());
+    EXPECT_FALSE(msg->whole_of("huge", 0, 65535).has_value());
+    EXPECT_FALSE(msg->whole_of("name", 0, 65535).has_value());
+    EXPECT_FALSE(msg->whole_of("below", 0, 65535).has_value());
+    EXPECT_FALSE(msg->whole_of("missing", 0, 65535).has_value());
+    EXPECT_EQ(msg->whole_of("below", -1, 65535), std::optional<std::int64_t>{-1});
+}
+
 //
 // Test Runner
 //

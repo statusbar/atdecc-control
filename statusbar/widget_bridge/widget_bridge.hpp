@@ -68,6 +68,20 @@ struct WidgetBridgeConfig
 /// without IPv6, the IPv4 wildcard (0.0.0.0).
 [[nodiscard]] auto all_interfaces_address(std::uint16_t port) -> net::SocketAddress;
 
+/// The largest number a client names a control, a selector, a matrix or a
+/// stream by: descriptor indexes and stream unique ids are 16 bits.
+inline constexpr std::int64_t MOST_CLIENT_INDEX = 65535;
+
+/// The largest cell (row * width + column) a matrix of 16-bit width and
+/// height has.
+inline constexpr std::int64_t MOST_MATRIX_CELL = (std::int64_t{65535} * 65535) - 1;
+
+/// The error for a client's "get", "set" or "rename" whose `control` is a
+/// number but not a whole one from 0 to MOST_CLIENT_INDEX: what the op
+/// answers for a control the entity does not have. Nothing for any other
+/// message.
+[[nodiscard]] auto client_control_refusal(JsonMessage const& msg) -> std::optional<std::string_view>;
+
 /// One CONTROL or SIGNAL_SELECTOR descriptor projected for the widget
 /// layer. A selector widget is always a select: its options index the
 /// descriptor's authored source list (labels resolved from the source

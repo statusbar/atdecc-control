@@ -152,6 +152,31 @@ TEST(widget_bridge, encode_takes_values_in_range_and_listed_options_only)
     EXPECT_TRUE(!encoded(selector, {}).has_value());
 }
 
+// A "get", a "set" and a "rename" name their control by a number. One that is no descriptor index
+// gets the answer the op gives for a control the entity does not have; every other message gets none
+// here and goes on to its handler.
+TEST(widget_bridge, a_control_number_that_is_no_index_is_answered_as_an_unknown_control)
+{
+    auto const refusal = [](std::string_view text) { return client_control_refusal(*json_scan(text)); };
+    for (std::string const control : {"65536", "-1", "0.5", "1e30", "-1e30", "4294967296"}) {
+        EXPECT_TRUE(refusal(R"({"op":"get","control":)" + control + "}") == "unknown control");
+        EXPECT_TRUE(refusal(R"({"op":"set","control":)" + control + R"(,"values":[1]})") == "unknown control");
+        EXPECT_TRUE(refusal(R"({"op":"rename","control":)" + control + R"(,"name":"x"})") == "unknown widget");
+        // An op that names no control is not judged by one.
+        EXPECT_FALSE(refusal(R"({"op":"refresh","control":)" + control + "}").has_value());
+        EXPECT_FALSE(refusal(R"({"op":"open","control":)" + control + "}").has_value());
+        EXPECT_FALSE(refusal(R"({"control":)" + control + "}").has_value());
+    }
+    for (std::string const control : {"0", "7", "65535"}) {
+        EXPECT_FALSE(refusal(R"({"op":"get","control":)" + control + "}").has_value());
+        EXPECT_FALSE(refusal(R"({"op":"set","control":)" + control + R"(,"values":[1]})").has_value());
+        EXPECT_FALSE(refusal(R"({"op":"rename","control":)" + control + R"(,"name":"x"})").has_value());
+    }
+    // No number at `control`: the op is incomplete, which its handler says.
+    EXPECT_FALSE(refusal(R"({"op":"get"})").has_value());
+    EXPECT_FALSE(refusal(R"({"op":"get","control":"7"})").has_value());
+}
+
 //
 // Test Runner
 //

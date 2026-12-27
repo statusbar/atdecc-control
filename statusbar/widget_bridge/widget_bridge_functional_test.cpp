@@ -2102,4 +2102,51 @@ TEST(widget_bridge, jumbo_entity_sends_groups_and_scopes_replay)
     EXPECT_TRUE(!find_op(texts, "error", "non-jumbo").empty());
 }
 
+// A client names a control, a matrix cell and a stream by number. A number
+// that is no index of one (past 16 bits, below zero, a fraction) is
+// answered as a thing the entity does not have, and nothing is sent to the
+// entity: 65536 is not control 0 and cell 6.5 is not cell 6.
+TEST(widget_bridge, a_number_that_is_no_index_is_refused_and_nothing_is_sent)
+{
+    Harness h;
+    WsClient client{h.addr()};
+    EXPECT_TRUE(upgrade(h, client));
+    h.fake->add_entity(DEVICE);
+    (void)collect(h, client, 20);
+    auto const sets_before = sent_count(h, AEM_COMMAND_SET_CONTROL);
+    auto const gets_before = sent_count(h, AEM_COMMAND_GET_CONTROL);
+    auto const names_before = sent_count(h, AEM_COMMAND_SET_NAME);
+
+    for (std::string const control : {"65536", "-1", "0.5", "1e30", "-1e30", "4294967296", "18446744073709551616"}) {
+        client.send_text_frame(R"({"op":"set","entity":"0x70b3d5edc2000042","control":)" + control + R"(,"values":[-6]})");
+        EXPECT_FALSE(find_op(collect(h, client, 4), "error", "unknown control").empty());
+        client.send_text_frame(R"({"op":"get","entity":"0x70b3d5edc2000042","control":)" + control + "}");
+        EXPECT_FALSE(find_op(collect(h, client, 4), "error", "unknown control").empty());
+        client.send_text_frame(R"({"op":"rename","entity":"0x70b3d5edc2000042","control":)" + control + R"(,"name":"x"})");
+        EXPECT_FALSE(find_op(collect(h, client, 4), "error", "unknown widget").empty());
+    }
+    EXPECT_EQ(sent_count(h, AEM_COMMAND_SET_CONTROL), sets_before);
+    EXPECT_EQ(sent_count(h, AEM_COMMAND_GET_CONTROL), gets_before);
+    EXPECT_EQ(sent_count(h, AEM_COMMAND_SET_NAME), names_before);
+
+    for (std::string const cell : {"6.5", "-0.5", "1e30", "-2", "4294967302"}) {
+        client.send_text_frame(
+            R"({"op":"set","entity":"0x70b3d5edc2000042","control":0,"d":"mx","at":)" + cell + R"(,"values":[-3]})");
+        EXPECT_FALSE(find_op(collect(h, client, 4), "error", "cell or value out of range").empty());
+    }
+    EXPECT_EQ(sent_count(h, AEM_COMMAND_SET_MATRIX), 0U);
+
+    Eui64 const listener{0x00, 0x11, 0x22, 0xFF, 0xFE, 0x00, 0x00, 0x07};
+    for (auto const& [talker_uid, listener_uid] :
+         {std::pair{"0", "65536"}, {"0", "0.5"}, {"65536", "0"}, {"-1", "0"}, {"0", "1e30"}}) {
+        client.send_text_frame(std::format(
+            R"({{"op":"connect","req":"q","talker":"0x{:016x}","t_uid":{},"listener":"0x{:016x}","l_uid":{}}})",
+            DEVICE.to_uint64(),
+            talker_uid,
+            listener.to_uint64(),
+            listener_uid));
+        EXPECT_FALSE(find_op(collect(h, client, 4), "result", "incomplete request").empty());
+    }
+}
+
 TEST_MAIN(statusbar_widget_bridge, widget_bridge_functional_test)
