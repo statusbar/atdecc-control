@@ -21,6 +21,7 @@
 
 #include "statusbar/controlplane_devices/galaxy_client.hpp"
 #include "statusbar/controlplane_devices/galaxy_mirror.hpp"
+#include "statusbar/controlplane_tools/controlplane_tools.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -153,15 +154,19 @@ struct Arguments
 };
 
 /// Reads the option in hand, with the values it takes, into @p options;
-/// false for an option the tool does not know.
+/// false for an option the tool does not know and for a number an option
+/// does not take.
 bool read_option(Arguments& args, Options& options)
 {
     std::string arg = args.argv[args.at];
     if (arg == "--port") {
-        options.port = std::uint16_t(atoi(args.next()));
-    } else if (arg == "--throttle") {
-        options.throttle_ms = unsigned(atoi(args.next()));
-    } else if ((arg == "--watch") || (arg == "--describe") || (arg == "--get")) {
+        return controlplane_tools::read_count_option("--port", args.next(), controlplane_tools::PORT_RANGE, options.port);
+    }
+    if (arg == "--throttle") {
+        return controlplane_tools::read_count_option(
+            "--throttle", args.next(), controlplane_tools::MILLISECONDS_RANGE, options.throttle_ms);
+    }
+    if ((arg == "--watch") || (arg == "--describe") || (arg == "--get")) {
         options.mode = arg.substr(2);
         options.pattern = args.next();
     } else if (arg == "--set") {

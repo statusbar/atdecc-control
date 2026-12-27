@@ -34,6 +34,7 @@
 #include "statusbar/controlplane_devices/nadia_ascii.hpp"
 #include "statusbar/controlplane_devices/nadia_discover.hpp"
 #include "statusbar/controlplane_devices/nadia_mirror.hpp"
+#include "statusbar/controlplane_tools/controlplane_tools.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -166,15 +167,18 @@ struct Arguments
 };
 
 /// Reads the option in hand, with the values it takes, into @p options;
-/// false for an option the tool does not know or a shape it cannot read.
+/// false for an option the tool does not know, a number an option does not
+/// take or a shape it cannot read.
 bool read_option(Arguments& args, Options& options)
 {
     std::string arg = args.argv[args.at];
     if (arg == "--port") {
-        options.port = std::uint16_t(atoi(args.next()));
-    } else if (arg == "--max") {
-        options.max = unsigned(atoi(args.next()));
-    } else if (arg == "--shape") {
+        return controlplane_tools::read_count_option("--port", args.next(), controlplane_tools::PORT_RANGE, options.port);
+    }
+    if (arg == "--max") {
+        return controlplane_tools::read_count_option("--max", args.next(), NADIA_PROBE_RANGE, options.max);
+    }
+    if (arg == "--shape") {
         if (!parse_nadia_shape(args.next(), options.shape)) {
             return false;
         }

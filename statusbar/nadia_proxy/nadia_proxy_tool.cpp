@@ -23,6 +23,7 @@
 #include "statusbar/atdecc/atdecc_addresses.hpp"
 #include "statusbar/avtp/avtp.hpp"
 #include "statusbar/controlplane_devices/nadia_discover.hpp"
+#include "statusbar/controlplane_tools/controlplane_tools.hpp"
 #include "statusbar/itc/itc_stop_token.hpp"
 #include "statusbar/nadia_proxy/nadia_proxy.hpp"
 #include "statusbar/nanoavb/nanoavb_controller.hpp"
@@ -37,6 +38,7 @@
 
 using namespace statusbar;
 using namespace statusbar::controlplane_devices;
+using namespace statusbar::controlplane_tools;
 using namespace statusbar::nadia_proxy;
 
 namespace {
@@ -190,29 +192,21 @@ int main(int argc, char** argv)
         if (arg == "--discover") {
             discover = true;
         } else if (arg == "--port") {
-            auto v = next();
-            if (!v) {
+            if (!read_count_option("--port", next(), PORT_RANGE, config.nadia_port)) {
                 return usage();
             }
-            config.nadia_port = std::uint16_t(atoi(v));
         } else if (arg == "--max") {
-            auto v = next();
-            if (!v) {
+            if (!read_count_option("--max", next(), NADIA_PROBE_RANGE, max)) {
                 return usage();
             }
-            max = unsigned(atoi(v));
         } else if (arg == "--ping-quiet") {
-            auto v = next();
-            if (!v) {
+            if (!read_count_option("--ping-quiet", next(), MILLISECONDS_RANGE, config.southbound_quiet_ms)) {
                 return usage();
             }
-            config.southbound_quiet_ms = unsigned(atoi(v));
         } else if (arg == "--ping-timeout") {
-            auto v = next();
-            if (!v) {
+            if (!read_count_option("--ping-timeout", next(), MILLISECONDS_RANGE, config.southbound_ping_timeout_ms)) {
                 return usage();
             }
-            config.southbound_ping_timeout_ms = unsigned(atoi(v));
         } else if (arg == "--shape") {
             auto v = next();
             if ((!v) || (!parse_nadia_shape(v, config.shape))) {

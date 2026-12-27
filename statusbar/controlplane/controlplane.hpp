@@ -6,6 +6,7 @@
 #include "statusbar/controlplane/controlplane_bitset.hpp"
 #include "statusbar/controlplane/controlplane_instance.hpp"
 #include "statusbar/controlplane/controlplane_model.hpp"
+#include "statusbar/controlplane/controlplane_number.hpp"
 #include "statusbar/controlplane/controlplane_scene.hpp"
 #include "statusbar/controlplane/controlplane_symbols.hpp"
 #include "statusbar/controlplane/controlplane_trie.hpp"

@@ -17,6 +17,7 @@
 
 #include "statusbar/atdecc/atdecc_addresses.hpp"
 #include "statusbar/avtp/avtp.hpp"
+#include "statusbar/controlplane_tools/controlplane_tools.hpp"
 #include "statusbar/galaxy_proxy/galaxy_proxy.hpp"
 #include "statusbar/itc/itc_stop_token.hpp"
 #include "statusbar/nanoavb/nanoavb_controller.hpp"
@@ -122,6 +123,27 @@ bool reconnect_southbound(GalaxyProxy& proxy, unsigned& failed_attempts)
     return false;
 }
 
+/// Reads @p text into the number of @p config that the option @p arg
+/// names. False, with the reason on stderr, when the text is not a number
+/// the option takes; true for that and for an option that names no number.
+bool read_number_option(std::string const& arg, char const* text, GalaxyProxyConfig& config)
+{
+    using namespace statusbar::controlplane_tools;
+    if (arg == "--port") {
+        return read_count_option("--port", text, PORT_RANGE, config.galaxy_port);
+    }
+    if (arg == "--throttle") {
+        return read_count_option("--throttle", text, MILLISECONDS_RANGE, config.subscribe_throttle_ms);
+    }
+    if (arg == "--ping-quiet") {
+        return read_count_option("--ping-quiet", text, MILLISECONDS_RANGE, config.southbound_quiet_ms);
+    }
+    if (arg == "--ping-timeout") {
+        return read_count_option("--ping-timeout", text, MILLISECONDS_RANGE, config.southbound_ping_timeout_ms);
+    }
+    return true;
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -142,16 +164,10 @@ int main(int argc, char** argv)
     std::string interface_name = argv[3];
     for (int i = 4; (i + 1) < argc; i += 2) {
         std::string arg = argv[i];
-        if (arg == "--port") {
-            config.galaxy_port = std::uint16_t(atoi(argv[i + 1]));
-        } else if (arg == "--throttle") {
-            config.subscribe_throttle_ms = unsigned(atoi(argv[i + 1]));
-        } else if (arg == "--model") {
+        if (arg == "--model") {
             config.model_string = argv[i + 1];
-        } else if (arg == "--ping-quiet") {
-            config.southbound_quiet_ms = unsigned(atoi(argv[i + 1]));
-        } else if (arg == "--ping-timeout") {
-            config.southbound_ping_timeout_ms = unsigned(atoi(argv[i + 1]));
+        } else if (!read_number_option(arg, argv[i + 1], config)) {
+            return 2;
         }
     }
     if (config.galaxy_entity_id == 0) {

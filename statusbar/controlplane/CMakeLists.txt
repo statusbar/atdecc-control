@@ -20,6 +20,7 @@ statusbar_add_module(
   controlplane_aem_binding_test.cpp
   controlplane_bitset_test.cpp
   controlplane_model_test.cpp
+  controlplane_number_test.cpp
   controlplane_instance_test.cpp
   controlplane_scene_test.cpp
   controlplane_tick_test.cpp

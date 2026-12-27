@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "statusbar/controlplane/controlplane_number.hpp"
 #include "statusbar/controlplane_devices/galaxy_client.hpp"
 #include "statusbar/controlplane_devices/nadia_schema.hpp"
 
@@ -13,6 +14,10 @@
 // a loaded design's channels over the text-command port.
 
 namespace statusbar::controlplane_devices {
+
+/// The ceilings a probe of a family's strips may be given: a shape counts
+/// its strips in 16 bits.
+inline constexpr controlplane::CountRange<unsigned> NADIA_PROBE_RANGE{1, 65535};
 
 /// Parses "inputs=16,buses=8,outputs=16,listens=0,vgroups=0,bands=8"
 /// (also "eq_bands", "system=0|1") into @p shape. False on a bad item.
