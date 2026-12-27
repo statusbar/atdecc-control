@@ -248,6 +248,15 @@ int main(int argc, char** argv)
         fprintf(stderr, "nadia-cp-proxy: the design has more than %zu control points — refusing to start\n", NADIA_MOST_POINTS);
         return 1;
     }
+    // The proxy is given a design only after its model is known to hold all
+    // of it, so the model is generated once here to find out.
+    if (!build_nadia_proxy_aem_model(build_nadia_namespace(config.shape)).whole) {
+        fprintf(
+            stderr,
+            "nadia-cp-proxy: the design needs more CONTROL, CONTROL_BLOCK or STRINGS descriptors than an entity model "
+            "numbers — refusing to start\n");
+        return 1;
+    }
     if ((config.shape.inputs + config.shape.buses + config.shape.outputs + config.shape.listens + config.shape.vgroups) == 0) {
         fprintf(stderr, "nadia-cp-proxy: the design has no channels (nothing loaded?) — refusing to start\n");
         return 1;

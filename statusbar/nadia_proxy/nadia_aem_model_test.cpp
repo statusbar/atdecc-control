@@ -261,6 +261,7 @@ TEST(nadia_aem, full_design_scales)
     auto ns = controlplane_devices::build_nadia_namespace(shape);
     auto m = build_nadia_proxy_aem_model(ns);
     EXPECT_EQ(m.binding.bound_count(), ns.size());
+    EXPECT_TRUE(m.whole);
     auto controls = m.count_of(DESCRIPTOR_CONTROL);
     EXPECT_TRUE(controls < 65535u);
     std::size_t blob_size = m.blob.size();
@@ -283,6 +284,23 @@ TEST(nadia_aem, full_design_scales)
         }
     }
     EXPECT_EQ(errors, 0u);
+}
+
+// A shape that fits a namespace can still ask for more controls than a
+// 16-bit descriptor index numbers: 6000 group strips are 72000 of them.
+TEST(nadia_aem, a_design_past_what_a_model_numbers_is_not_whole)
+{
+    controlplane_devices::NadiaShape shape;
+    shape.vgroups = 6000;
+    EXPECT_TRUE(controlplane_devices::nadia_shape_fits(shape));
+    auto const big = controlplane_devices::build_nadia_namespace(shape);
+    EXPECT_TRUE(big.size() > 65535u);
+    auto const m = build_nadia_proxy_aem_model(big);
+    EXPECT_FALSE(m.whole);
+    EXPECT_TRUE(m.count_of(DESCRIPTOR_CONTROL) <= 65535u);
+    EXPECT_TRUE(m.count_of(DESCRIPTOR_CONTROL_BLOCK) <= 65535u);
+    EXPECT_TRUE(m.count_of(DESCRIPTOR_STRINGS) <= 0x1FFFu);
+    EXPECT_TRUE(m.binding.bound_count() < big.size());
 }
 
 //

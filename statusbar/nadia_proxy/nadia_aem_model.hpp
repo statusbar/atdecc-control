@@ -67,11 +67,18 @@ struct NadiaAemModel
     std::vector<std::uint8_t> blob;    ///< the .aem image
     std::uint64_t entity_model_id = 0;
 
+    /// False when the namespace asked for more CONTROL, CONTROL_BLOCK or
+    /// STRINGS descriptors than a model can number, or a point was left
+    /// unbound. What did not fit is left out, and such a model is not to
+    /// be served.
+    bool whole = true;
+
     std::size_t count_of(std::uint16_t descriptor_type) const;
 };
 
 /// Generates the full model for the namespace's shape. Every namespace
-/// point is bound to exactly one (CONTROL, value_index).
+/// point is bound to exactly one (CONTROL, value_index), or the model's
+/// `whole` is false.
 NadiaAemModel build_nadia_proxy_aem_model(controlplane_devices::NadiaNamespace const& ns);
 
 }  // namespace statusbar::nadia_proxy

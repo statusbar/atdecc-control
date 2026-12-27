@@ -64,6 +64,14 @@ Eui64 const VT_AGC_RATE = vendor_type(0x19);
 Eui64 const VT_AGC_UNIT = vendor_type(0x1A);
 
 constexpr std::uint16_t NO_LOCALIZED = 0xFFFF;
+
+/// The most CONTROL descriptors, and the most CONTROL_BLOCKs, one model
+/// holds: a configuration counts each kind in 16 bits.
+constexpr std::size_t MOST_OF_A_KIND = 65535;
+
+/// The most localized strings one model holds: seven in each of the
+/// STRINGS descriptors that the 13 bits of a reference can name.
+constexpr std::size_t MOST_STRINGS = std::size_t{0x1FFF} * 7;
 constexpr SignalSource NO_SIGNAL{0xFFFF, 0, 0};
 
 constexpr ControlUnits make_units(std::int8_t multiplier, std::uint8_t code)
@@ -294,6 +302,10 @@ class Generator
 
     NadiaAemModel run();
 
+    /// False once the namespace asked for a control, a block or a string
+    /// past what a model can number, or a value could not be bound.
+    bool fits() const noexcept { return fits_ && (!blocks_.dropped()); }
+
   private:
     ControlPointId resolve(std::string const& path) const
     {
@@ -304,16 +316,19 @@ class Generator
 
     void bind_value(std::uint16_t value_index, ControlPointId h)
     {
-        bool ok = binder_.bind(AemRef{0, DESCRIPTOR_CONTROL, next_control_, value_index}, h);
-        assert(ok);
-        (void)ok;
+        bool const ok = binder_.bind(AemRef{0, DESCRIPTOR_CONTROL, next_control_, value_index}, h);
+        fits_ = fits_ && ok;
     }
 
     // -- localized strings (Clause 7.3.7), 7 per STRINGS descriptor --
+    // A string past MOST_STRINGS is not kept: its user refers to none.
     std::uint16_t loc(std::string_view name)
     {
         auto const n = strings_.size();
-        assert((n / 7) < 0x1FFF);
+        if (n >= MOST_STRINGS) {
+            fits_ = false;
+            return NO_LOCALIZED;
+        }
         strings_.emplace_back(name);
         return std::uint16_t(((n / 7) << 3) | (n % 7));
     }
@@ -332,8 +347,14 @@ class Generator
         return c;
     }
 
+    /// Keeps @p c as the next CONTROL and gives its index. A control past
+    /// MOST_OF_A_KIND is not kept and the index does not move.
     std::uint16_t emit_control(DescriptorControl const& c)
     {
+        if (controls_.size() >= MOST_OF_A_KIND) {
+            fits_ = false;
+            return next_control_;
+        }
         auto view = make_const_span(c);
         controls_.emplace_back(view.begin(), view.begin() + long(c.wire_size()));
         return next_control_++;
@@ -432,8 +453,32 @@ class Generator
         std::uint16_t base;
         std::uint16_t count;
     };
-    std::vector<Block> blocks_;
+
+    /// The CONTROL_BLOCKs in descriptor order: the first MOST_OF_A_KIND of
+    /// them, and whether any came after.
+    class Blocks
+    {
+      public:
+        void push_back(Block block)
+        {
+            dropped_ = dropped_ || (kept_.size() >= MOST_OF_A_KIND);
+            if (!dropped_) {
+                kept_.push_back(std::move(block));
+            }
+        }
+        std::size_t size() const noexcept { return kept_.size(); }
+        Block const& operator[](std::size_t i) const { return kept_[i]; }
+        auto begin() const noexcept { return kept_.begin(); }
+        auto end() const noexcept { return kept_.end(); }
+        bool dropped() const noexcept { return dropped_; }
+
+      private:
+        std::vector<Block> kept_;
+        bool dropped_ = false;
+    };
+    Blocks blocks_;
     std::vector<std::string> strings_;
+    bool fits_ = true;
 };
 
 void Generator::add_strip(char const* family, char const* display, unsigned i, bool dsp)
@@ -908,7 +953,6 @@ NadiaAemModel Generator::run()
     }
     model.blob = writer.write();
     model.binding = binder_.build();
-    assert(model.binding.bound_count() == ns_.size());  // every namespace point is served
     return model;
 }
 
@@ -933,7 +977,9 @@ std::size_t NadiaAemModel::count_of(std::uint16_t descriptor_type) const
 NadiaAemModel build_nadia_proxy_aem_model(NadiaNamespace const& ns)
 {
     Generator gen(ns);
-    return gen.run();
+    auto model = gen.run();
+    model.whole = gen.fits() && (model.binding.bound_count() == ns.size());
+    return model;
 }
 
 }  // namespace statusbar::nadia_proxy
