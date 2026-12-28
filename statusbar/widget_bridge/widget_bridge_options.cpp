@@ -110,6 +110,54 @@ auto parse_controller_option(BridgeOptions& o, std::string_view const arg, Argum
     return std::nullopt;
 }
 
+/// The limit @p text says. Nothing when it is not a whole number from @p least to 1000000000.
+auto limit_of(std::string_view const text, std::size_t const least) -> std::optional<std::size_t>
+{
+    static constexpr std::size_t MOST = 1'000'000'000;
+    auto const limit = statusbar::text::whole_number<std::size_t>(text);
+    if ((!limit.has_value()) || (*limit < least)) {
+        return std::nullopt;
+    }
+    return (*limit <= MOST) ? limit : std::nullopt;
+}
+
+/// A limit from @p least to 1000000000 taken from @p args into @p into. False
+/// when there is none or it is not a whole number in that range.
+auto take_limit(Arguments& args, std::size_t const least, std::size_t& into) -> bool
+{
+    char const* const value = args.take();
+    auto const limit = limit_of(value == nullptr ? std::string_view{} : std::string_view{value}, least);
+    into = limit.value_or(into);
+    return limit.has_value();
+}
+
+/// The options that set how much the controller keeps of one entity. Nothing when @p arg is not one of them.
+auto parse_controller_limit(BridgeOptions& o, std::string_view const arg, Arguments& args) -> std::optional<bool>
+{
+    if (arg == "--max-descriptors-per-type") {
+        return take_limit(args, 1, o.controller_limits.descriptors_per_type);
+    }
+    if (arg == "--max-descriptors-per-configuration") {
+        return take_limit(args, 1, o.controller_limits.descriptors_per_configuration);
+    }
+    if (arg == "--max-streams-per-entity") {
+        return take_limit(args, 1, o.controller_limits.streams_per_entity);
+    }
+    return std::nullopt;
+}
+
+/// The options that set how much the bridge keeps. Nothing when @p arg is not one of them.
+auto parse_limit_option(BridgeOptions& o, std::string_view const arg, Arguments& args) -> std::optional<bool>
+{
+    if (arg == "--max-connections") {
+        return take_limit(args, 1, o.bridge_limits.connections);
+    }
+    if (arg == "--max-outbox-octets") {
+        return take_limit(args, LEAST_OUTBOX_OCTETS, o.bridge_limits.outbox_octets);
+    }
+    return parse_controller_limit(o, arg, args);
+}
+
 /// The offline options. Nothing when @p arg is not one of them.
 auto parse_offline_option(BridgeOptions& o, std::string_view const arg, Arguments& args) -> std::optional<bool>
 {
@@ -148,6 +196,9 @@ auto parse_option(BridgeOptions& o, std::string_view const arg, Arguments& args)
         return *taken;
     }
     if (auto const taken = parse_offline_option(o, arg, args)) {
+        return *taken;
+    }
+    if (auto const taken = parse_limit_option(o, arg, args)) {
         return *taken;
     }
     return parse_interface(o, arg);

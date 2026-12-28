@@ -779,7 +779,10 @@ struct Harness
     std::unique_ptr<WidgetBridge> bridge;
     int64_t now = 1'000'000;
 
-    explicit Harness(net::SocketAddress const& bind = net::SocketAddress::ipv4_loopback(0))
+    explicit Harness(
+        net::SocketAddress const& bind = net::SocketAddress::ipv4_loopback(0),
+        BridgeLimits const& bridge_limits = {},
+        ControllerLimits const& controller_limits = {})
     {
         auto svc = std::make_unique<FakeService>();
         fake = svc.get();
@@ -787,6 +790,8 @@ struct Harness
         config.bind = bind;
         config.limits.max_connections = 4;
         config.labels = &labels;
+        config.bridge_limits = bridge_limits;
+        config.controller_limits = controller_limits;
         bridge = std::make_unique<WidgetBridge>(std::move(svc), config);
         EXPECT_TRUE(bridge->valid());
     }
@@ -2171,6 +2176,47 @@ TEST(widget_bridge, a_number_that_is_no_index_is_refused_and_nothing_is_sent)
             listener_uid));
         EXPECT_FALSE(find_op(collect(h, client, 4), "result", "incomplete request").empty());
     }
+}
+
+// A browser whose outbox is full misses what follows, is told how many
+// messages it missed once it has read the rest, and hears of what comes after.
+TEST(widget_bridge, a_browser_that_falls_behind_is_told_what_it_missed)
+{
+    Harness h{net::SocketAddress::ipv4_loopback(0), {.outbox_octets = 700}};
+    WsClient client{h.addr()};
+    EXPECT_TRUE(upgrade(h, client));
+    h.fake->add_entity(DEVICE);
+    auto const built = collect(h, client, 40);
+    EXPECT_FALSE(find_op(built, "entity").empty());
+    EXPECT_TRUE(find_op(built, "entity_done").empty());  // it was past the limit
+    EXPECT_FALSE(find_op(built, "error", "this page fell behind and missed ").empty());
+
+    // Only what waits counts: a browser that keeps up is sent far more than
+    // the limit, a message at a time, and misses none of it.
+    for (uint8_t i = 1; i <= 30; ++i) {
+        std::array<uint8_t, 12> const reading{0x00, 0x1A, 0x00, 0x05, 0xC1, i, 0x00, 0x00, 0xC2, 0x20, 0x00, 0x00};
+        h.fake->sink().on_unsolicited(DEVICE, AEM_COMMAND_GET_CONTROL, AEM_STATUS_SUCCESS, reading);
+        auto const told = collect(h, client, 2);
+        EXPECT_FALSE(find_op(told, "value", "\"control\":5").empty());
+        EXPECT_TRUE(find_op(told, "error").empty());
+    }
+
+    h.fake->sink().on_entity_departed(DEVICE);
+    EXPECT_FALSE(find_op(collect(h, client, 10), "departed").empty());
+}
+
+// An entity that lists more descriptors than the controller reads is shown
+// with those that were read: the rest never come, so nothing waits for them.
+TEST(widget_bridge, an_entity_past_the_descriptor_limit_is_shown_with_what_was_read)
+{
+    Harness h{net::SocketAddress::ipv4_loopback(0), {}, {.descriptors_per_type = 3}};
+    h.fake->first_block_base = 100;
+    h.fake->add_entity(DEVICE);
+    h.turns(40);
+    EXPECT_TRUE(h.bridge->controller().descriptors_cut_short(DEVICE));
+    EXPECT_TRUE(h.bridge->entities().contains(DEVICE));
+    auto const shown = control_widgets(h);
+    EXPECT_TRUE((!shown.empty()) && (shown.size() < 8));
 }
 
 TEST_MAIN(statusbar_widget_bridge, widget_bridge_functional_test)

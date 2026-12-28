@@ -207,6 +207,8 @@ the same fingerprint-keyed directory.
 
     statusbar-widget-bridge <interface> [--port n] [--listen any|loopback|<address>]
         [--manifest path | --no-site] [--backend raw|avb] [--controller-id 0x...]
+        [--max-connections n] [--max-outbox-octets n] [--max-descriptors-per-type n]
+        [--max-descriptors-per-configuration n] [--max-streams-per-entity n]
     statusbar-widget-bridge --offline <blob.aem> [--port n] [--listen ...] [--manifest path]
     statusbar-widget-bridge --offline-store <dir> <fingerprint> [...]
     statusbar-widget-bridge --offline-galaxy [GX-408|GX-816|GX-816-AES3] [...]
@@ -232,6 +234,18 @@ launchd agent (see OPERATIONS.md for both).
 | `--offline <blob.aem>` | — | no network: serve the model in a `.aem` descriptor image |
 | `--offline-store <dir> <fp>` | — | no network: serve the model stored under fingerprint `<fp>` in a model store |
 | `--offline-galaxy [model]` | `GX-816` | no network: serve the generated galaxy proxy model, plus the scene endpoints |
+| `--max-connections n` | `4096` | stream connections known at once |
+| `--max-outbox-octets n` | `4194304` | octets of messages that wait for one browser, 65536 or more |
+| `--max-descriptors-per-type n` | `60000` | descriptors of one type read of one entity |
+| `--max-descriptors-per-configuration n` | `100000` | descriptors read of one entity's configuration |
+| `--max-streams-per-entity n` | `256` | stream inputs, and stream outputs, kept of one entity |
+
+What a network or a browser asks for past one of these limits is refused
+and counted, and what the bridge already has stays as it is. An entity
+with more descriptors than the limits allow is shown with those that were
+read, and a line on stderr says so. A browser that falls further behind
+than `--max-outbox-octets` misses messages, and is told how many once it
+has read the rest; reloading the page brings it up to date.
 
 With `--listen any`, the default, the server listens on every address
 of the host. Where a new IPv6 socket also takes IPv4 connections (on

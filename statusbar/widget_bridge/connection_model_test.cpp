@@ -287,4 +287,22 @@ TEST(connection_model, a_departed_listener_takes_its_connections_and_a_departed_
     EXPECT_FALSE(model.talker_of(Endpoint{LISTENER, 2}).has_value());
 }
 
+// A model that is full keeps what it has: a new input is refused and counted,
+// a known one takes a new talker, and one that is removed makes room.
+TEST(connection_model, a_connection_past_the_limit_is_refused_and_counted)
+{
+    ConnectionModel model{2};
+    EXPECT_EQ(model.observe(added(0, 0)).messages.size(), 1U);
+    EXPECT_EQ(model.observe(added(0, 1)).messages.size(), 1U);
+    EXPECT_TRUE(model.observe(added(0, 2)).messages.empty());
+    EXPECT_EQ(model.connection_count(), 2U);
+    EXPECT_EQ(model.refused_connections(), 1U);
+
+    EXPECT_EQ(model.observe(added(1, 0)).messages.size(), 1U);
+    EXPECT_TRUE(model.talker_of(Endpoint{LISTENER, 0}) == (std::optional<Endpoint>{Endpoint{TALKER, 1}}));
+    (void)model.observe(ConnectionRemovedEvent{.listener_entity_id = LISTENER, .listener_unique_id = 0});
+    EXPECT_EQ(model.observe(added(0, 2)).messages.size(), 1U);
+    EXPECT_EQ(model.refused_connections(), 1U);
+}
+
 TEST_MAIN(statusbar_widget_bridge, connection_model_test)

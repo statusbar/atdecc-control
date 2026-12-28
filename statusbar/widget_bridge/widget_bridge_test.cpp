@@ -304,4 +304,26 @@ TEST(widget_bridge, a_control_number_that_is_no_index_is_answered_as_an_unknown_
 // Test Runner
 //
 
+// number_of_values is a 16-bit number a device sends: a control has the
+// values its descriptor carries, whatever that number says.
+TEST(widget_bridge, a_control_that_says_it_has_65535_values_has_those_it_carries)
+{
+    std::array<LinearValueEntry<int16_t>, 2> entries{};
+    for (auto& entry : entries) {
+        entry.set_minimum(-10);
+        entry.set_maximum(10);
+        entry.set_step(1);
+        entry.set_current(3);
+    }
+    DescriptorControl d{};
+    EXPECT_TRUE(init_linear<int16_t>(d, std::span<LinearValueEntry<int16_t> const>{entries}));
+    EXPECT_EQ(project_control(d).count, 2);
+    d.number_of_values = uint16_t{65535};
+    auto const shown = project_control(d);
+    EXPECT_TRUE(shown.current.size() < 100);
+    EXPECT_EQ(shown.value_string_refs.size(), shown.current.size());
+    EXPECT_EQ(size_t{shown.count}, shown.current.size());
+    EXPECT_TRUE((shown.current[0] == 3.0) && (shown.current[1] == 3.0));
+}
+
 TEST_MAIN(statusbar_widget_bridge, widget_bridge_test)

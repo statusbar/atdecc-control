@@ -22,6 +22,7 @@
 #include "statusbar/atdecc_tools/atdecc_aem_validate.hpp"
 #include "statusbar/atdecc_tools/atdecc_controller_model.hpp"
 #include "statusbar/ieee/ieee.hpp"
+#include "statusbar/widget_bridge/widget_bridge_limits.hpp"
 
 #include <compare>
 #include <cstddef>
@@ -115,6 +116,11 @@ struct ConnectionRequest
 class ConnectionModel
 {
   public:
+    /// A model that knows at most @p max_connections connections at once.
+    explicit ConnectionModel(std::size_t const max_connections = BridgeLimits{}.connections)
+        : max_connections_{max_connections}
+    {}
+
     [[nodiscard]] auto knows(ieee::Eui64 const& entity) const -> bool;
     [[nodiscard]] auto entity_ids() const -> std::vector<ieee::Eui64>;
     [[nodiscard]] auto streams(ieee::Eui64 const& entity) const -> EntityStreams const*;
@@ -134,6 +140,9 @@ class ConnectionModel
     [[nodiscard]] auto replay() const -> std::vector<std::string>;
 
     [[nodiscard]] auto talker_of(Endpoint const& listener) const -> std::optional<Endpoint>;
+    [[nodiscard]] auto connection_count() const noexcept -> std::size_t { return connections_.size(); }
+    /// Connections of listener inputs that were not kept because the limit was reached.
+    [[nodiscard]] auto refused_connections() const noexcept -> std::uint64_t { return refused_connections_; }
     [[nodiscard]] auto busy(Endpoint const& listener) const -> bool { return pending_.contains(listener); }
 
   private:
@@ -162,6 +171,8 @@ class ConnectionModel
     auto finish(Endpoint const& listener, bool ok, std::string_view text) -> ModelOutput;
 
     std::map<ieee::Eui64, EntityStreams> streams_;
+    std::size_t max_connections_;
+    std::uint64_t refused_connections_{0};
     std::map<Endpoint, Endpoint> connections_;  ///< listener input -> talker output
     std::map<Endpoint, Pending> pending_;       ///< by listener input
 };

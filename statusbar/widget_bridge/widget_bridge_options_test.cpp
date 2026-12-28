@@ -271,4 +271,46 @@ TEST(widget_bridge_options, the_start_line_names_the_address_bound)
 // Test Runner
 //
 
+TEST(widget_bridge_options, each_limit_is_taken_and_the_others_keep_their_defaults)
+{
+    auto const plain = parse({"eth0"});
+    EXPECT_TRUE(plain.has_value());
+    EXPECT_EQ(plain->bridge_limits.connections, 4096U);
+    EXPECT_EQ(plain->bridge_limits.outbox_octets, 4U * 1024U * 1024U);
+    EXPECT_EQ(plain->controller_limits.descriptors_per_type, 60000U);
+    EXPECT_EQ(plain->controller_limits.descriptors_per_configuration, 100000U);
+    EXPECT_EQ(plain->controller_limits.streams_per_entity, 256U);
+
+    auto const o = parse(
+        {"eth0",
+         "--max-connections",
+         "7",
+         "--max-outbox-octets",
+         "65536",
+         "--max-descriptors-per-type",
+         "11",
+         "--max-descriptors-per-configuration",
+         "12",
+         "--max-streams-per-entity",
+         "13"});
+    EXPECT_TRUE(o.has_value());
+    EXPECT_EQ(o->bridge_limits.connections, 7U);
+    EXPECT_EQ(o->bridge_limits.outbox_octets, 65536U);
+    EXPECT_EQ(o->controller_limits.descriptors_per_type, 11U);
+    EXPECT_EQ(o->controller_limits.descriptors_per_configuration, 12U);
+    EXPECT_EQ(o->controller_limits.streams_per_entity, 13U);
+}
+
+TEST(widget_bridge_options, a_limit_out_of_its_range_breaks_the_usage)
+{
+    EXPECT_FALSE(parse({"eth0", "--max-connections"}).has_value());
+    EXPECT_FALSE(parse({"eth0", "--max-connections", "0"}).has_value());
+    EXPECT_FALSE(parse({"eth0", "--max-connections", "-1"}).has_value());
+    EXPECT_FALSE(parse({"eth0", "--max-connections", "1x"}).has_value());
+    EXPECT_FALSE(parse({"eth0", "--max-connections", "1000000001"}).has_value());
+    EXPECT_FALSE(parse({"eth0", "--max-connections", "99999999999999999999"}).has_value());
+    EXPECT_TRUE(parse({"eth0", "--max-connections", "1000000000"}).has_value());
+    EXPECT_FALSE(parse({"eth0", "--max-outbox-octets", "65535"}).has_value());
+}
+
 TEST_MAIN(statusbar_widget_bridge, widget_bridge_options_test)

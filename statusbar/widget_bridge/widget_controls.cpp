@@ -171,18 +171,19 @@ void set_linear_range(ControlProjection& out, Entry const& first)
 }
 
 /// The current value and the localized string reference of each entry
-/// of a linear control whose elements are T; an entry the descriptor
-/// does not carry reads 0.
+/// of a linear control whose elements are T, up to the first one the
+/// descriptor does not carry: number_of_values is 16 bits and can say 65535
+/// of a descriptor that has room for a few.
 template <typename T>
 void append_linear_values(DescriptorControl const& d, ControlProjection& out)
 {
-    out.current.reserve(out.count);
-    out.value_string_refs.reserve(out.count);
-    for (std::uint16_t i = 0; i < out.count; ++i) {
-        auto const e = linear_entry<T>(d, i);
-        out.current.push_back(e.has_value() ? double(e->current()) : 0.0);
-        out.value_string_refs.push_back(e.has_value() ? e->localized_string.get() : std::uint16_t{0});
+    std::uint16_t carried = 0;
+    for (auto e = linear_entry<T>(d, 0); e.has_value() && (carried < out.count); e = linear_entry<T>(d, carried)) {
+        out.current.push_back(double(e->current()));
+        out.value_string_refs.push_back(e->localized_string.get());
+        ++carried;
     }
+    out.count = carried;
 }
 
 /// The range, the unit and the values of a linear control whose

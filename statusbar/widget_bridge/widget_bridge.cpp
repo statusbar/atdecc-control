@@ -91,7 +91,9 @@ auto EntityWidgets::find_matrix(std::uint16_t matrix_index) -> WidgetSpec*
 }
 
 WidgetBridge::WidgetBridge(std::unique_ptr<ControllerService> service, WidgetBridgeConfig config)
-    : ctrl_{std::move(service)}
+    : ctrl_{std::move(service), config.controller_limits}
+    , limits_{config.bridge_limits}
+    , connections_{config.bridge_limits.connections}
     , http_{config.bind, config.limits, config.site}
     , ws_path_{std::move(config.ws_path)}
     , labels_{config.labels}  // 10 bytes covers the largest server frame header (unmasked, 64-bit
@@ -158,7 +160,9 @@ void WidgetBridge::replay_connections()
     for (auto& [slot, client] : clients_) {
         if (!client.connections_replayed) {
             client.connections_replayed = true;
-            std::ranges::move(connections_.replay(), std::back_inserter(client.outbox));
+            for (auto& message : connections_.replay()) {
+                push_to(client, std::move(message));
+            }
         }
     }
 }
@@ -299,6 +303,10 @@ void WidgetBridge::follow_control_knowledge(ControllerEvent const& event, std::i
 
 void WidgetBridge::route_event(ControllerEvent const& event, std::int64_t now_ns)
 {
+    if (auto const* reached = std::get_if<LimitReachedEvent>(&event)) {
+        fprintf(stderr, "[bridge] %s\n", to_string(*reached).c_str());
+        return;
+    }
     if (auto const* completed = std::get_if<CommandCompletedEvent>(&event)) {
         route_completed(*completed, now_ns);
         return;
@@ -1152,11 +1160,12 @@ struct WidgetBridge::EntityModel
 
     /// Whether the ENTITY, the CONFIGURATION and every CONTROL,
     /// SIGNAL_SELECTOR, MATRIX and CONTROL_BLOCK the CONFIGURATION lists
-    /// are cached.
-    [[nodiscard]] auto cached() const -> bool
+    /// are cached. Where a limit @p cut_short what is read, the ENTITY and the
+    /// CONFIGURATION are enough: the rest of what it lists never comes.
+    [[nodiscard]] auto cached(bool const cut_short) const -> bool
     {
-        if (!advertised.has_value()) {
-            return false;
+        if (cut_short || (!advertised.has_value())) {
+            return advertised.has_value();
         }
         if ((controls.size() < advertised->controls) || (selectors.size() < advertised->selectors) ||
             (matrices.size() < advertised->matrices) || (blocks.size() < advertised->blocks)) {
@@ -1455,7 +1464,7 @@ auto WidgetBridge::build_entity(Eui64 const& entity_id, std::int64_t now_ns) -> 
 {
     auto const raws = ctrl_.cached_descriptors(entity_id);
     EntityModel model{raws};
-    if ((!model.cached()) || (!strings_settled(entity_id, model.strings_pending(), now_ns))) {
+    if ((!model.cached(ctrl_.descriptors_cut_short(entity_id))) || (!strings_settled(entity_id, model.strings_pending(), now_ns))) {
         return false;
     }
     model.derive_symbols();
@@ -2046,38 +2055,78 @@ void WidgetBridge::send_to(std::size_t slot, std::string message)
 {
     auto const it = clients_.find(slot);
     if (it != clients_.end()) {
-        it->second.outbox.push_back(std::move(message));
+        push_to(it->second, std::move(message));
     }
 }
 
 void WidgetBridge::broadcast(std::string const& message)
 {
     for (auto& [slot, client] : clients_) {
-        client.outbox.push_back(message);
+        push_to(client, message);
     }
 }
 
 void WidgetBridge::flush_outboxes()
 {
     for (auto& [slot, client] : clients_) {
-        while (!client.outbox.empty()) {
-            auto const& next = client.outbox.front();
-            if (next.size() > max_ws_payload_) {
-                // ws_send refuses an over-tx-buffer payload permanently, not
-                // just while draining — retrying would wedge this client's
-                // outbox forever (and spin the reactor). Drop it instead.
-                fprintf(stderr, "[bridge] dropped %zu-byte ws message (> %zu tx capacity)\n", next.size(), max_ws_payload_);
-                client.outbox.pop_front();
-                continue;
-            }
-            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-            auto const bytes = std::span<std::uint8_t const>{reinterpret_cast<std::uint8_t const*>(next.data()), next.size()};
-            if (!http_.ws_send(slot, bytes, true)) {
-                break;  // still draining — retry next pump, order preserved
-            }
-            client.outbox.pop_front();
-        }
+        flush_outbox(slot, client);
     }
+}
+
+void WidgetBridge::push_to(Client& client, std::string message)
+{
+    bool const room = message.size() <= (limits_.outbox_octets - std::min(client.outbox_octets, limits_.outbox_octets));
+    if (room && (client.missed == 0)) {
+        client.outbox_octets += message.size();
+        client.outbox.push_back(std::move(message));
+        return;
+    }
+    if (client.missed == 0) {
+        fprintf(stderr, "[bridge] a browser is %zu octets behind: it misses messages\n", client.outbox_octets);
+    }
+    ++client.missed;
+}
+
+void WidgetBridge::pop_from(Client& client)
+{
+    client.outbox_octets -= client.outbox.front().size();
+    client.outbox.pop_front();
+}
+
+auto WidgetBridge::send_first(std::size_t const slot, Client& client) -> bool
+{
+    auto const& next = client.outbox.front();
+    if (next.size() > max_ws_payload_) {
+        // ws_send refuses an over-tx-buffer payload permanently, not
+        // just while draining — retrying would wedge this client's
+        // outbox forever (and spin the reactor). Drop it instead.
+        fprintf(stderr, "[bridge] dropped %zu-byte ws message (> %zu tx capacity)\n", next.size(), max_ws_payload_);
+        return true;
+    }
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+    auto const bytes = std::span<std::uint8_t const>{reinterpret_cast<std::uint8_t const*>(next.data()), next.size()};
+    return http_.ws_send(slot, bytes, true);
+}
+
+void WidgetBridge::flush_outbox(std::size_t const slot, Client& client)
+{
+    // A message the socket is too busy for stays first, for the next pump.
+    while ((!client.outbox.empty()) && send_first(slot, client)) {
+        pop_from(client);
+    }
+    tell_missed(client);
+}
+
+void WidgetBridge::tell_missed(Client& client)
+{
+    if ((client.missed == 0) || (!client.outbox.empty())) {
+        return;
+    }
+    auto message =
+        message_error(std::format("this page fell behind and missed {} messages: reload it", client.missed), Eui64{}, -1);
+    client.missed = 0;
+    client.outbox_octets = message.size();
+    client.outbox.push_back(std::move(message));
 }
 
 void WidgetBridge::replay_entities_to(std::size_t slot)

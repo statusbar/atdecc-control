@@ -34,6 +34,7 @@
 #include "statusbar/http/http_static.hpp"
 #include "statusbar/widget_bridge/clock_domains.hpp"
 #include "statusbar/widget_bridge/connection_model.hpp"
+#include "statusbar/widget_bridge/widget_bridge_limits.hpp"
 #include "statusbar/widget_bridge/widget_controls.hpp"
 #include "statusbar/widget_bridge/widget_json.hpp"
 #include "statusbar/widget_bridge/widget_labels.hpp"
@@ -53,6 +54,8 @@ struct WidgetBridgeConfig
 {
     net::SocketAddress bind = net::SocketAddress::ipv4_loopback(0);
     http::HttpLimits limits{};
+    BridgeLimits bridge_limits{};
+    atdecc_tools::ControllerLimits controller_limits{};
     http::StaticManifest const* site = nullptr;  ///< borrowed; may be null
     std::string ws_path = "/ws";
 
@@ -255,6 +258,10 @@ class WidgetBridge : public http::WsEndpoint
     struct Client
     {
         std::deque<std::string> outbox;
+        std::size_t outbox_octets = 0;  ///< of the messages in outbox
+        /// Messages this client missed since its outbox was full; while there
+        /// are any, it gets no others until it has read what waits.
+        std::uint64_t missed = 0;
         /// Jumbo entities only: the CONTROL_BLOCK groups this client has
         /// open (entity id -> group names). Widget specs and value pushes
         /// for a jumbo entity reach only clients with the group open.
@@ -371,6 +378,16 @@ class WidgetBridge : public http::WsEndpoint
     void send_to(std::size_t slot, std::string message);
     void broadcast(std::string const& message);
     void flush_outboxes();
+    /// @p message into @p client's outbox, or counted as missed when it has no room.
+    void push_to(Client& client, std::string message);
+    /// The first message of @p client's outbox, taken out.
+    static void pop_from(Client& client);
+    /// What waits for the client at @p slot, sent until the socket is busy.
+    void flush_outbox(std::size_t slot, Client& client);
+    /// Sends the first message of @p client's outbox; false while the socket is busy.
+    auto send_first(std::size_t slot, Client& client) -> bool;
+    /// A client that has read all that waited is told how many messages it missed.
+    static void tell_missed(Client& client);
     /// Fans a widget-scoped message: to everyone for a regular entity, to
     /// clients with the widget's group open for a jumbo one.
     void broadcast_scoped(ieee::Eui64 const& entity_id, WidgetSpec const& spec, std::string const& message);
@@ -487,6 +504,7 @@ class WidgetBridge : public http::WsEndpoint
     [[nodiscard]] static auto message_avb_info(EntityWidgets const& e, InterfaceInfo const& iface) -> std::string;
 
     atdecc_tools::ControllerSimple ctrl_;
+    BridgeLimits limits_;
     ConnectionModel connections_;
     http::HttpServer http_;
     std::string ws_path_;

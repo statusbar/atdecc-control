@@ -8,8 +8,10 @@
 /// --listen names, and which site manifest is served. No socket and no file
 /// is opened here; the tool tells these functions what it found.
 
+#include "statusbar/atdecc_tools/atdecc_controller_limits.hpp"
 #include "statusbar/atdecc_tools/atdecc_controller_service.hpp"
 #include "statusbar/net/net_address.hpp"
+#include "statusbar/widget_bridge/widget_bridge_limits.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -39,6 +41,8 @@ struct BridgeOptions
     std::string offline_store_fingerprint;
     std::string offline_galaxy_model;
     bool offline_galaxy = false;
+    BridgeLimits bridge_limits;
+    atdecc_tools::ControllerLimits controller_limits;
 
     /// Whether the bridge serves a model in-process, with no network.
     [[nodiscard]] auto offline() const -> bool
@@ -51,7 +55,8 @@ struct BridgeOptions
 
 /// The options in @p args, the arguments after the program's name. Nothing
 /// where they break the usage: an option the bridge does not have, an option
-/// without its value, a --port that is not a number from 1 to 65535, no
+/// without its value, a --port that is not a number from 1 to 65535, a
+/// --max-... limit that is no whole number in its range, no
 /// interface outside offline mode, --manifest together with --no-site, or a
 /// --listen value that is no address.
 [[nodiscard]] auto parse_bridge_options(std::span<char const* const> args) -> std::optional<BridgeOptions>;

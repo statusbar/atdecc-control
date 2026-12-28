@@ -89,6 +89,9 @@ auto usage() -> int
         "usage: statusbar-widget-bridge <interface> [--port n] [--listen any|loopback|<address>]\n"
         "                               [--manifest path | --no-site]\n"
         "                               [--backend raw|avb] [--controller-id 0x...]\n"
+        "                               [--max-connections n] [--max-outbox-octets n]\n"
+        "                               [--max-descriptors-per-type n] [--max-descriptors-per-configuration n]\n"
+        "                               [--max-streams-per-entity n]\n"
         "  offline (no interface, no network):\n"
         "       statusbar-widget-bridge --offline <blob.aem> [--port n] [--listen ...] [--manifest path]\n"
         "       statusbar-widget-bridge --offline-store <dir> <fingerprint> ...\n"
@@ -220,13 +223,20 @@ auto bridge_limits() -> http::HttpLimits
     return limits;
 }
 
+void set_limits(WidgetBridgeConfig& config, Options const& o)
+{
+    config.limits = bridge_limits();
+    config.bridge_limits = o.bridge_limits;
+    config.controller_limits = o.controller_limits;
+}
+
 /// The bridge on the address @p o asks for.
 auto bridge_config(Options const& o, http::StaticManifest const* site, WidgetLabelProvider* labels) -> WidgetBridgeConfig
 {
     WidgetBridgeConfig config;
     // parse_bridge_options() took only a --listen value that names an address.
     config.bind = listen_address(o.listen, o.port, all_interfaces_address(o.port)).value_or(config.bind);
-    config.limits = bridge_limits();
+    set_limits(config, o);
     config.site = site;
     config.labels = labels;
     return config;

@@ -394,6 +394,10 @@ auto ConnectionModel::on_added(Endpoint const& talker, Endpoint const& listener)
     if ((it != connections_.end()) && (it->second == talker)) {
         return {};
     }
+    if ((it == connections_.end()) && (connections_.size() >= max_connections_)) {
+        ++refused_connections_;
+        return {};
+    }
     connections_[listener] = talker;
     return broadcast_one(message_connection(talker, listener));
 }
