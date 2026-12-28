@@ -4,6 +4,7 @@
 #include "statusbar/galaxy_proxy/galaxy_proxy.hpp"
 
 #include "statusbar/atdecc/atdecc_aecp_aem.hpp"
+#include "statusbar/atdecc/atdecc_aem_command.hpp"
 #include "statusbar/atdecc/atdecc_aem_control_values.hpp"
 #include "statusbar/buffer/span_utils.hpp"
 #include "statusbar/controlplane/controlplane_number.hpp"
@@ -26,6 +27,9 @@ using ieee::Eui64;
 namespace {
 
 constexpr std::uint16_t MATRIX_WIDTH = 16;
+
+/// The descriptor type and index a SET command's body opens with.
+constexpr std::size_t DESCRIPTOR_FRAMING_OCTETS = 4;
 
 Eui64 eui64_from(std::uint64_t v)
 {
@@ -233,6 +237,30 @@ std::optional<SignalSource> mirrored_selector_source(
     return galaxy_input_mode_source(std::uint16_t(*mode));
 }
 
+/// The SET_MATRIX payload header for one value at cell @p cell of matrix
+/// @p matrix_index: a region of one column and one row.
+AemMatrixPayloadHeader single_cell_header(std::uint16_t matrix_index, std::uint16_t cell)
+{
+    AemMatrixPayloadHeader header{
+        .descriptor_type = DESCRIPTOR_MATRIX,
+        .descriptor_index = matrix_index,
+        .matrix_column = std::uint16_t(cell % MATRIX_WIDTH),
+        .matrix_row = std::uint16_t(cell / MATRIX_WIDTH),
+        .region_width = 1,
+        .region_height = 1};
+    header.set_rep_direction_value_count(false, AemMatrixPayloadHeader::DIRECTION_HORIZONTAL, 1);
+    return header;
+}
+
+/// The part of that payload after the descriptor's type and index: the
+/// region, with room behind it for the value.
+std::vector<std::uint8_t> single_cell_region(std::uint16_t matrix_index, std::uint16_t cell)
+{
+    auto const header = single_cell_header(matrix_index, cell);
+    auto const region = make_const_span(header).subspan(DESCRIPTOR_FRAMING_OCTETS);
+    return {region.begin(), region.end()};
+}
+
 }  // namespace
 
 struct GalaxyProxy::Boot
@@ -264,14 +292,23 @@ GalaxyProxy::GalaxyProxy(GalaxyProxyConfig config, Boot boot)
           /*talker_max_listeners=*/1,
           /*listener_max_streams=*/0)
 {
-    // Per-control wire-format table from the generated descriptors.
+    read_control_formats();
+    read_matrix_formats();
+    dirty_controls_.assign(control_info_.size(), false);
+    dirty_selectors_.assign(aem_.count_of(DESCRIPTOR_SIGNAL_SELECTOR), false);
+    take_northbound_writes();
+    liveness_ping_ = controlplane_devices::galaxy_describe("/status/model_string");
+}
+
+void GalaxyProxy::read_control_formats()
+{
     for (auto const& d : aem_.descriptors) {
         if (d.descriptor_type != DESCRIPTOR_CONTROL) {
             continue;
         }
         DescriptorControl c;
         span_load_padded(c, d.bytes);
-        auto bits = unpack_control_value_type(std::uint16_t(c.control_value_type.get()));
+        auto const bits = unpack_control_value_type(std::uint16_t(c.control_value_type.get()));
         if (control_info_.size() <= d.descriptor_index) {
             control_info_.resize(d.descriptor_index + 1u);
         }
@@ -282,10 +319,10 @@ GalaxyProxy::GalaxyProxy(GalaxyProxyConfig config, Boot boot)
             bits.read_only,
         };
     }
-    dirty_controls_.assign(control_info_.size(), false);
-    dirty_selectors_.assign(aem_.count_of(DESCRIPTOR_SIGNAL_SELECTOR), false);
+}
 
-    // Per-matrix cell wire type (SET_MATRIX self-writes encode with it).
+void GalaxyProxy::read_matrix_formats()
+{
     for (auto const& d : aem_.descriptors) {
         if (d.descriptor_type != DESCRIPTOR_MATRIX) {
             continue;
@@ -298,7 +335,10 @@ GalaxyProxy::GalaxyProxy(GalaxyProxyConfig config, Boot boot)
         auto const bits = unpack_control_value_type(std::uint16_t(m.control_value_type.get()));
         matrix_value_types_[d.descriptor_index] = bits.value_type;
     }
+}
 
+void GalaxyProxy::take_northbound_writes()
+{
     handler_.set_on_control_changed(
         [this](std::uint16_t idx, std::span<std::uint8_t const> values) { return on_northbound_control(idx, values); });
     handler_.set_on_matrix_changed([this](std::uint16_t idx, nanoavb::DescriptorStorageHandler::MatrixWrite const& w) {
@@ -306,7 +346,6 @@ GalaxyProxy::GalaxyProxy(GalaxyProxyConfig config, Boot boot)
     });
     handler_.set_on_signal_selector_changed(
         [this](std::uint16_t idx, SignalSource const& source) { return on_northbound_selector(idx, source); });
-    liveness_ping_ = controlplane_devices::galaxy_describe("/status/model_string");
 }
 
 Eui64 GalaxyProxy::proxy_entity_id() const noexcept
@@ -509,6 +548,21 @@ void GalaxyProxy::apply_southbound_selector(std::uint16_t selector_index)
     applying_southbound_ = false;
 }
 
+void GalaxyProxy::store_mirrored(std::uint16_t command_type, nanoavb::DescriptorId const& id, std::span<std::uint8_t const> value)
+{
+    applying_southbound_ = true;
+    if (running()) {
+        // Store + unsolicited fan-out, exactly as a controller's SET would.
+        auto body = descriptor_body(id.ref.descriptor_type, id.ref.descriptor_index, DESCRIPTOR_FRAMING_OCTETS + value.size());
+        body.insert(body.end(), value.begin(), value.end());
+        (void)host_.components().aem_handler.apply_local_descriptor_value(command_type, body);
+    } else {
+        // Offline (tests, pre-start): store only.
+        (void)handler_.on_set_descriptor_value(command_type, id, value);
+    }
+    applying_southbound_ = false;
+}
+
 void GalaxyProxy::apply_southbound_matrix_cell(std::uint16_t matrix_index, std::uint16_t cell)
 {
     if (matrix_index >= matrix_value_types_.size()) {
@@ -518,127 +572,96 @@ void GalaxyProxy::apply_southbound_matrix_cell(std::uint16_t matrix_index, std::
     if (!bound) {
         return;
     }
-    auto const value_type = matrix_value_types_[matrix_index];
-    auto const schema = mirrored_value(mirror_, *bound);
-
-    // A 1x1 SET_MATRIX region self-write at (column, row) = the cell's
-    // coordinates: store + unsolicited fan-out, exactly as a controller's
-    // SET would (Clause 7.4.33 region payload).
-    std::vector<std::uint8_t> region;
-    auto push16 = [&](std::uint16_t v) {
-        region.push_back(std::uint8_t(v >> 8));
-        region.push_back(std::uint8_t(v & 0xFF));
-    };
-    push16(std::uint16_t(cell % MATRIX_WIDTH));  // column
-    push16(std::uint16_t(cell / MATRIX_WIDTH));  // row
-    push16(1);                                   // width
-    push16(1);                                   // height
-    push16(1);                                   // rep off, horizontal, value_count 1
-    push16(0);                                   // item_offset
-    encode_element(value_type, schema_to_wire_value(mirror_.ns(), *bound, schema), region);
-
-    applying_southbound_ = true;
-    if (running()) {
-        std::vector<std::uint8_t> body;
-        body.reserve(4 + region.size());
-        body.push_back(std::uint8_t(DESCRIPTOR_MATRIX >> 8));
-        body.push_back(std::uint8_t(DESCRIPTOR_MATRIX & 0xFF));
-        body.push_back(std::uint8_t(matrix_index >> 8));
-        body.push_back(std::uint8_t(matrix_index & 0xFF));
-        body.insert(body.end(), region.begin(), region.end());
-        (void)host_.components().aem_handler.apply_local_descriptor_value(AEM_COMMAND_SET_MATRIX, body);
-    } else {
-        // Offline (tests, pre-start): store only.
-        nanoavb::DescriptorId id{{0, DESCRIPTOR_MATRIX, matrix_index}, 0};
-        (void)handler_.on_set_descriptor_value(AEM_COMMAND_SET_MATRIX, id, region);
-    }
-    applying_southbound_ = false;
+    auto region = single_cell_region(matrix_index, cell);
+    encode_element(
+        matrix_value_types_[matrix_index], schema_to_wire_value(mirror_.ns(), *bound, mirrored_value(mirror_, *bound)), region);
+    store_mirrored(AEM_COMMAND_SET_MATRIX, nanoavb::DescriptorId{{0, DESCRIPTOR_MATRIX, matrix_index}, 0}, region);
 }
 
-void GalaxyProxy::apply_southbound_control(std::uint16_t control_index, std::uint64_t now_ns)
+std::vector<std::uint8_t> GalaxyProxy::mirrored_number_values(std::uint16_t control_index) const
 {
-    (void)now_ns;
     auto const& info = control_info_[control_index];
-    auto const& ns = mirror_.ns();
-
     std::vector<std::uint8_t> values;
     values.reserve(std::size_t(info.count) * info.element_size);
     for (std::uint16_t v = 0; v < info.count; ++v) {
-        auto bound = aem_.binding.resolve(AemRef{0, DESCRIPTOR_CONTROL, control_index, v});
-        double schema = bound ? mirrored_value(mirror_, *bound) : 0.0;
-        encode_element(info.value_type, bound ? schema_to_wire_value(ns, *bound, schema) : 0.0, values);
+        auto const bound = aem_.binding.resolve(AemRef{0, DESCRIPTOR_CONTROL, control_index, v});
+        auto const wire = bound ? schema_to_wire_value(mirror_.ns(), *bound, mirrored_value(mirror_, *bound)) : 0.0;
+        encode_element(info.value_type, wire, values);
     }
-
-    applying_southbound_ = true;
-    if (running()) {
-        // Store + unsolicited fan-out, exactly as a controller's SET would.
-        std::vector<std::uint8_t> body;
-        body.reserve(4 + values.size());
-        body.push_back(std::uint8_t(DESCRIPTOR_CONTROL >> 8));
-        body.push_back(std::uint8_t(DESCRIPTOR_CONTROL & 0xFF));
-        body.push_back(std::uint8_t(control_index >> 8));
-        body.push_back(std::uint8_t(control_index & 0xFF));
-        body.insert(body.end(), values.begin(), values.end());
-        (void)host_.components().aem_handler.apply_local_descriptor_value(AEM_COMMAND_SET_CONTROL, body);
-    } else {
-        // Offline (tests, pre-start): store only.
-        nanoavb::DescriptorId id{{0, DESCRIPTOR_CONTROL, control_index}, 0};
-        (void)handler_.on_set_descriptor_value(AEM_COMMAND_SET_CONTROL, id, values);
-    }
-    applying_southbound_ = false;
+    return values;
 }
 
-int GalaxyProxy::poll(unsigned timeout_ms, std::uint64_t now_ns)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
-    int lines = client_.poll_lines(timeout_ms, [&](std::string_view line) {
-        auto h = mirror_.consume_line(line, now_ns);
-        if (!h) {
-            return;
-        }
-        auto const& ref = aem_.binding.address_of(*h);
-        if (ref.descriptor_type == std::uint16_t(DESCRIPTOR_CONTROL)) {
-            dirty_controls_[ref.descriptor_index] = true;
-        } else if (
-            (ref.descriptor_type == std::uint16_t(DESCRIPTOR_SIGNAL_SELECTOR)) &&
-            (ref.descriptor_index < dirty_selectors_.size())) {
-            dirty_selectors_[ref.descriptor_index] = true;
-        } else if (ref.descriptor_type == std::uint16_t(DESCRIPTOR_MATRIX)) {
-            dirty_matrix_cells_.emplace_back(ref.descriptor_index, ref.value_index);
-        }
-    });
-    if (lines < 0) {
-        return lines;
+void GalaxyProxy::apply_southbound_control(std::uint16_t control_index)
+{
+    auto const values = mirrored_number_values(control_index);
+    store_mirrored(AEM_COMMAND_SET_CONTROL, nanoavb::DescriptorId{{0, DESCRIPTOR_CONTROL, control_index}, 0}, values);
+}
+
+void GalaxyProxy::mark_dirty(AemRef const& ref)
+{
+    if (ref.descriptor_type == std::uint16_t(DESCRIPTOR_CONTROL)) {
+        dirty_controls_[ref.descriptor_index] = true;
+    } else if (
+        (ref.descriptor_type == std::uint16_t(DESCRIPTOR_SIGNAL_SELECTOR)) && (ref.descriptor_index < dirty_selectors_.size())) {
+        dirty_selectors_[ref.descriptor_index] = true;
+    } else if (ref.descriptor_type == std::uint16_t(DESCRIPTOR_MATRIX)) {
+        dirty_matrix_cells_.emplace_back(ref.descriptor_index, ref.value_index);
     }
-    if (client_.check_liveness(
-            now_ns,
-            std::uint64_t(config_.southbound_quiet_ms) * 1'000'000u,
-            std::uint64_t(config_.southbound_ping_timeout_ms) * 1'000'000u,
-            liveness_ping_) < 0) {
-        return -1;
-    }
-    if (lines == 0) {
-        return 0;
-    }
+}
+
+void GalaxyProxy::apply_dirty_controls()
+{
     for (std::uint16_t idx = 0; idx < dirty_controls_.size(); ++idx) {
-        if (dirty_controls_[idx]) {
-            dirty_controls_[idx] = false;
-            if (mirrored_control_fits(idx)) {
-                apply_southbound_control(idx, now_ns);
-            }
+        bool const dirty = dirty_controls_[idx];
+        dirty_controls_[idx] = false;
+        if (dirty && mirrored_control_fits(idx)) {
+            apply_southbound_control(idx);
         }
     }
+}
+
+void GalaxyProxy::apply_dirty_selectors()
+{
     for (std::uint16_t idx = 0; idx < dirty_selectors_.size(); ++idx) {
         if (dirty_selectors_[idx]) {
             dirty_selectors_[idx] = false;
             apply_southbound_selector(idx);
         }
     }
+}
+
+void GalaxyProxy::apply_dirty_matrix_cells()
+{
     for (auto const& [matrix_index, cell] : dirty_matrix_cells_) {
         if (mirrored_cell_fits(matrix_index, cell)) {
             apply_southbound_matrix_cell(matrix_index, cell);
         }
     }
     dirty_matrix_cells_.clear();
+}
+
+bool GalaxyProxy::device_is_alive(std::uint64_t now_ns)
+{
+    return client_.check_liveness(
+               now_ns,
+               std::uint64_t(config_.southbound_quiet_ms) * 1'000'000u,
+               std::uint64_t(config_.southbound_ping_timeout_ms) * 1'000'000u,
+               liveness_ping_) >= 0;
+}
+
+int GalaxyProxy::poll(unsigned timeout_ms, std::uint64_t now_ns)
+{
+    int const lines = client_.poll_lines(timeout_ms, [&](std::string_view line) {
+        if (auto const h = mirror_.consume_line(line, now_ns)) {
+            mark_dirty(aem_.binding.address_of(*h));
+        }
+    });
+    if ((lines < 0) || (!device_is_alive(now_ns))) {
+        return -1;
+    }
+    apply_dirty_controls();
+    apply_dirty_selectors();
+    apply_dirty_matrix_cells();
     return lines;
 }
 

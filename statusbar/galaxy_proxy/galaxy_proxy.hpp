@@ -144,6 +144,15 @@ class GalaxyProxy
         bool read_only = false;
     };
 
+    /// Fills control_info_ from the model's CONTROL descriptors.
+    void read_control_formats();
+    /// Fills matrix_value_types_ from the model's MATRIX descriptors: a
+    /// mirrored cell is encoded with its matrix's type.
+    void read_matrix_formats();
+    /// Hands the storage handler's control, matrix and selector writes to
+    /// the on_northbound functions.
+    void take_northbound_writes();
+
     std::uint8_t on_northbound_control(std::uint16_t control_index, std::span<std::uint8_t const> values);
     /// The status that refuses a northbound write of @p values to control
     /// @p control_index before any value of it is read: no such control, or
@@ -163,9 +172,22 @@ class GalaxyProxy
     std::uint8_t on_northbound_matrix(std::uint16_t matrix_index, nanoavb::DescriptorStorageHandler::MatrixWrite const& w);
     std::uint8_t on_northbound_selector(std::uint16_t selector_index, atdecc::aem::SignalSource const& source);
     bool send_southbound_set(controlplane::ControlPointId h, double value);
-    void apply_southbound_control(std::uint16_t control_index, std::uint64_t now_ns);
+    /// Every value mirrored for control @p control_index, encoded one after another.
+    std::vector<std::uint8_t> mirrored_number_values(std::uint16_t control_index) const;
+    /// Stores @p value, what a @p command_type command carries after the
+    /// descriptor's type and index, as descriptor @p id's served value. A
+    /// running entity tells its controllers.
+    void store_mirrored(std::uint16_t command_type, nanoavb::DescriptorId const& id, std::span<std::uint8_t const> value);
+    void apply_southbound_control(std::uint16_t control_index);
     void apply_southbound_selector(std::uint16_t selector_index);
     void apply_southbound_matrix_cell(std::uint16_t matrix_index, std::uint16_t cell);
+    /// Notes that the device reported the point the model has at @p ref.
+    void mark_dirty(controlplane::AemRef const& ref);
+    void apply_dirty_controls();
+    void apply_dirty_selectors();
+    void apply_dirty_matrix_cells();
+    /// False when the device went silent (GalaxyProxyConfig::southbound_quiet_ms).
+    bool device_is_alive(std::uint64_t now_ns);
 
     GalaxyProxyConfig config_;
     GalaxyAemModel aem_;
@@ -181,7 +203,7 @@ class GalaxyProxy
     std::size_t southbound_sets_ = 0;
     std::string liveness_ping_;  ///< the describe sent to a quiet device
 
-    /// True while apply_southbound_control stores mirrored device state:
+    /// True while mirrored device state is stored:
     /// the storage handler runs the same change callback as a controller's
     /// SET, and a self-apply must bypass the northbound checks (read-only
     /// rejection, snapshot recall) or read-only controls never get a
