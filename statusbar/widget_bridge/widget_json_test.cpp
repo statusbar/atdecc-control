@@ -112,6 +112,28 @@ TEST(widget_json, rejects_what_the_subprotocol_forbids)
     EXPECT_FALSE(json_scan(R"({"a" 1})").has_value());        // missing colon
 }
 
+TEST(widget_json, a_number_no_double_holds_is_refused)
+{
+    EXPECT_FALSE(json_scan(R"({"a":1e999})").has_value());
+    EXPECT_FALSE(json_scan(R"({"a":-1e999})").has_value());
+    EXPECT_FALSE(json_scan(R"({"a":[0,1e999]})").has_value());
+    EXPECT_FALSE(json_scan(R"({"a":1-2})").has_value());
+    EXPECT_TRUE(json_scan(R"({"a":1e308})").has_value());
+}
+
+TEST(widget_json, a_u_escape_takes_four_hex_digits_and_nothing_else)
+{
+    auto const msg = json_scan(R"({"a":"\u0041\u00e9\u20AC"})");
+    EXPECT_TRUE(msg.has_value());
+    EXPECT_TRUE(msg->string_of("a") == "A\xC3\xA9\xE2\x82\xAC");
+    EXPECT_FALSE(json_scan(R"({"a":"\u+041"})").has_value());
+    EXPECT_FALSE(json_scan(R"({"a":"\u-041"})").has_value());
+    EXPECT_FALSE(json_scan(R"({"a":"\u 041"})").has_value());
+    EXPECT_FALSE(json_scan(R"({"a":"\u0x41"})").has_value());
+    EXPECT_FALSE(json_scan(R"({"a":"\u00g1"})").has_value());
+    EXPECT_FALSE(json_scan(R"({"a":"\u004"})").has_value());
+}
+
 TEST(widget_json, hex64_rejects_malformed)
 {
     auto const msg = json_scan(R"({"a":"0x12g4","b":"1234","c":"0x","d":"0x00000000000000001"})");

@@ -4,10 +4,10 @@
 #include "statusbar/widget_bridge/galaxy_widget_labels.hpp"
 
 #include "statusbar/controlplane/controlplane_aem_binding.hpp"
+#include "statusbar/controlplane/controlplane_number.hpp"
 #include "statusbar/controlplane_devices/galaxy_schema.hpp"
 #include "statusbar/galaxy_proxy/galaxy_aem_model.hpp"
 
-#include <cstdlib>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -35,18 +35,6 @@ auto model_string_for(std::uint64_t entity_model_id) -> char const*
     return nullptr;
 }
 
-/// The number a "value:NAME" label starts with, when the text before
-/// the colon at `colon` is a number and nothing else.
-auto label_number(char const* entry, std::size_t colon) -> std::optional<double>
-{
-    char* end = nullptr;
-    double const value = std::strtod(entry, &end);
-    if (end != (entry + colon)) {
-        return std::nullopt;
-    }
-    return value;
-}
-
 /// One "value:NAME" describe label as a widget option; nothing for an
 /// entry without a colon or without a number before it.
 auto parsed_option(char const* entry) -> std::optional<WidgetOption>
@@ -56,7 +44,7 @@ auto parsed_option(char const* entry) -> std::optional<WidgetOption>
     if (colon == std::string_view::npos) {
         return std::nullopt;
     }
-    auto const value = label_number(entry, colon);
+    auto const value = controlplane::parse_real(text.substr(0, colon));
     if (!value.has_value()) {
         return std::nullopt;
     }

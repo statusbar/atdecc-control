@@ -3,10 +3,13 @@
 
 #include "statusbar/widget_bridge/widget_json.hpp"
 
+#include "statusbar/controlplane/controlplane_number.hpp"
+
 #include <cctype>
+#include <charconv>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
+#include <system_error>
 
 namespace statusbar::widget_bridge {
 
@@ -178,24 +181,21 @@ void json_escape(std::string& out, std::string_view text)
 
 namespace {
 
-/// The four characters at @p hex, NUL terminated, as strtoul reads them
-/// in base 16; nothing unless it takes all four. strtoul also takes a
-/// leading space, a sign or a 0x prefix among the four.
-[[nodiscard]] std::optional<unsigned long> parse_hex4(char const* hex)
+/// The four characters @p hex as a number in base 16; nothing unless all
+/// four are hex digits.
+[[nodiscard]] std::optional<std::uint16_t> parse_hex4(std::string_view hex) noexcept
 {
-    char* end = nullptr;
-    auto const code = std::strtoul(hex, &end, 16);
-    if (end != (hex + 4)) {
-        return std::nullopt;
-    }
-    return code;
+    std::uint16_t code = 0;
+    char const* const end = hex.data() + hex.size();
+    auto const read = std::from_chars(hex.data(), end, code, 16);
+    bool const whole = (hex.size() == 4) && (read.ec == std::errc{}) && (read.ptr == end);
+    return whole ? std::optional<std::uint16_t>{code} : std::nullopt;
 }
 
 /// Appends @p code as UTF-8 in at most three octets, which fits a code
 /// point of the basic plane: the subprotocol's keys and values never
-/// need surrogate pairs. A larger value is not refused, and its three
-/// octets are not its encoding.
-void append_utf8(std::string& out, unsigned long code)
+/// need surrogate pairs.
+void append_utf8(std::string& out, std::uint16_t code)
 {
     if (code < 0x80) {
         out.push_back(char(code));
@@ -209,13 +209,13 @@ void append_utf8(std::string& out, unsigned long code)
     }
 }
 
-/// The whole of @p lit as a double; false when the number ends before
-/// the text does.
-[[nodiscard]] bool parse_whole_double(std::string const& lit, double& out)
+/// The whole of @p lit as a double; false, with @p out left as 0, for
+/// anything but a finite decimal number.
+[[nodiscard]] bool parse_whole_double(std::string_view lit, double& out)
 {
-    char* end = nullptr;
-    out = std::strtod(lit.c_str(), &end);
-    return end == (lit.c_str() + lit.size());
+    auto const value = controlplane::parse_real(lit);
+    out = value.value_or(0.0);
+    return value.has_value();
 }
 
 struct Scanner
@@ -254,13 +254,12 @@ struct Scanner
 
     /// The four hex digits of a u escape, consumed; nothing, with the
     /// cursor where it was, when four hex digits do not follow.
-    [[nodiscard]] std::optional<unsigned long> hex4()
+    [[nodiscard]] std::optional<std::uint16_t> hex4()
     {
         if ((at + 4) > text.size()) {
             return std::nullopt;
         }
-        char hex[5] = {text[at], text[at + 1], text[at + 2], text[at + 3], 0};
-        auto const code = parse_hex4(hex);
+        auto const code = parse_hex4(text.substr(at, 4));
         if (!code.has_value()) {
             return std::nullopt;
         }
@@ -341,8 +340,7 @@ struct Scanner
         if (at == start) {
             return false;
         }
-        std::string const lit{text.substr(start, at - start)};
-        return parse_whole_double(lit, out);
+        return parse_whole_double(text.substr(start, at - start), out);
     }
 
     /// An object's key and the colon after it. False on malformed input.
