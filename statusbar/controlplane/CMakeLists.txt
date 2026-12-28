@@ -14,6 +14,7 @@ statusbar_add_module(
   controlplane_number.cpp
   controlplane_scene.cpp
   controlplane_symbols.cpp
+  controlplane_text.cpp
   controlplane_trie.cpp
   TESTS
   controlplane_test.cpp
@@ -24,6 +25,7 @@ statusbar_add_module(
   controlplane_number_test.cpp
   controlplane_instance_test.cpp
   controlplane_scene_test.cpp
+  controlplane_text_test.cpp
   controlplane_tick_test.cpp
   controlplane_trie_test.cpp)
 

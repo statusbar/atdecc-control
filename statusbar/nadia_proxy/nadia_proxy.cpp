@@ -7,6 +7,7 @@
 #include "statusbar/atdecc/atdecc_aem_control_values.hpp"
 #include "statusbar/buffer/span_utils.hpp"
 #include "statusbar/controlplane/controlplane_number.hpp"
+#include "statusbar/controlplane/controlplane_text.hpp"
 #include "statusbar/controlplane_devices/nadia_ascii.hpp"
 
 #include <chrono>
@@ -183,19 +184,12 @@ double wire_to_schema(NadiaValueKind kind, double wire)
     return kind == NadiaValueKind::boolean ? (wire != 0.0 ? 1.0 : 0.0) : wire;
 }
 
-/// What a UTF-8 control serves: the text mirrored for @p bound, cut to
-/// what a CONTROL's value details can carry, and its terminating zero.
-/// Only the zero when nothing is bound or nothing has been mirrored yet.
+/// What a UTF-8 control serves: the text mirrored for @p bound, or no text
+/// when nothing is bound or nothing has been mirrored yet.
 std::vector<std::uint8_t> utf8_control_value(controlplane_devices::NadiaMirror const& mirror, std::optional<ControlPointId> bound)
 {
-    std::vector<std::uint8_t> out;
-    if (bound && mirror.populated().test(*bound)) {
-        auto const& text = mirror.value_of(*bound);
-        auto n = std::min<std::size_t>(text.size(), DescriptorControl::MAX_VALUE_DETAILS - 1);
-        out.assign(text.begin(), text.begin() + long(n));
-    }
-    out.push_back(0);
-    return out;
+    bool const mirrored = bound && mirror.populated().test(*bound);
+    return controlplane::text_control_value(mirrored ? std::string_view{mirror.value_of(*bound)} : std::string_view{});
 }
 
 /// Where the CURRENT field of value @p v sits in a CONTROL descriptor
