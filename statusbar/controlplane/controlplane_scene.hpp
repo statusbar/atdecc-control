@@ -59,13 +59,14 @@ struct SceneResolution
 {
     Scene scene;
     std::string model_id;              ///< the file's "# model" header, "" if absent
-    std::vector<std::string> missing;  ///< file addresses the adaptor cannot resolve
+    std::vector<std::string> missing;  ///< addresses the adaptor cannot resolve, and malformed lines whole
     std::size_t matched = 0;           ///< points of the mask: a point many lines name is matched once
 };
 
 /// Parses and resolves a scene file against an address space. Unmatched
 /// points (in the address space but not the scene) are the complement of
-/// the returned mask. Malformed lines land in `missing`.
+/// the returned mask. Malformed lines, among them one whose value is not a
+/// finite decimal number, land in `missing` and set nothing.
 SceneResolution scene_from_text(std::string_view text, PathAdaptor const& adaptor);
 
 }  // namespace statusbar::controlplane

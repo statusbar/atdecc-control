@@ -4,9 +4,10 @@
 #include "statusbar/controlplane/controlplane_scene.hpp"
 
 #include "statusbar/controlplane/controlplane.hpp"
+#include "statusbar/controlplane/controlplane_number.hpp"
 
+#include <algorithm>
 #include <cstdio>
-#include <cstdlib>
 
 namespace statusbar::controlplane {
 
@@ -101,18 +102,40 @@ void read_scene_header(std::string_view line, SceneResolution& out)
     }
 }
 
-/// Stores the value @p text of control point @p h in the scene and counts
-/// the match: once for a point, however many lines name it.
-void store_scene_value(SceneResolution& out, ControlPointId h, std::string_view text)
+/// @p text without the white space around it: a file edited on another
+/// system ends its lines with a carriage return.
+std::string_view without_outer_space(std::string_view text) noexcept
 {
-    auto value_text = std::string(text);
-    out.matched += out.scene.mask.test(h) ? 0U : 1U;
-    out.scene.mask.set(h);
-    out.scene.values[h] = value_bits(std::strtod(value_text.c_str(), nullptr));
+    constexpr std::string_view SPACE = " \t\r";
+    auto const first = std::min(text.find_first_not_of(SPACE), text.size());
+    text.remove_prefix(first);
+    return text.substr(0, text.find_last_not_of(SPACE) + 1);
 }
 
-/// Reads one "path<TAB>value" line; a line without a tab, or with a path
-/// the adaptor does not know, is recorded as missing.
+/// Stores the value @p value of control point @p h in the scene and counts
+/// the match: once for a point, however many lines name it.
+void store_scene_value(SceneResolution& out, ControlPointId h, double value)
+{
+    out.matched += out.scene.mask.test(h) ? 0U : 1U;
+    out.scene.mask.set(h);
+    out.scene.values[h] = value_bits(value);
+}
+
+/// Reads the value of control point @p h, which starts at @p at in @p line;
+/// a line whose value is no number is recorded as missing.
+void read_point_value(std::string_view line, std::size_t at, ControlPointId h, SceneResolution& out)
+{
+    auto const value = parse_real(without_outer_space(line.substr(at)));
+    if (!value) {
+        out.missing.emplace_back(line);
+        return;
+    }
+    store_scene_value(out, h, *value);
+}
+
+/// Reads one "path<TAB>value" line; a line without a tab, with a path the
+/// adaptor does not know, or with a value that is no number, is recorded as
+/// missing.
 void read_scene_value(std::string_view line, PathAdaptor const& adaptor, SceneResolution& out)
 {
     auto tab = line.find('\t');
@@ -126,7 +149,7 @@ void read_scene_value(std::string_view line, PathAdaptor const& adaptor, SceneRe
         out.missing.emplace_back(path);
         return;
     }
-    store_scene_value(out, *h, line.substr(tab + 1));
+    read_point_value(line, tab + 1, *h, out);
 }
 
 }  // namespace

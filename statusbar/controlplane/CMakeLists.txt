@@ -11,6 +11,7 @@ statusbar_add_module(
   controlplane_aem_binding.cpp
   controlplane_instance.cpp
   controlplane_model.cpp
+  controlplane_number.cpp
   controlplane_scene.cpp
   controlplane_symbols.cpp
   controlplane_trie.cpp

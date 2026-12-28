@@ -1,7 +1,7 @@
 // Copyright 2026 Jeff Koftinoff <jeff.koftinoff@statusbar.com>
 // SPDX-License-Identifier: MIT
 
-// parse_count: text read as a whole number with a range, or not at all.
+// parse_count and parse_real: text read as a number, or not at all.
 
 #include "statusbar/controlplane/controlplane_number.hpp"
 
@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <string_view>
 
 using namespace statusbar::controlplane;
 
@@ -95,6 +96,51 @@ TEST(controlplane_number, a_double_fits_a_floating_type_up_to_its_largest)
     EXPECT_FALSE(double_fits<float>(std::numeric_limits<double>::quiet_NaN()));
     EXPECT_TRUE(double_fits<double>(1e308) && double_fits<double>(inf));
     EXPECT_FALSE(double_fits<double>(std::numeric_limits<double>::quiet_NaN()));
+}
+
+TEST(controlplane_number, a_plain_decimal_number_is_read_as_a_real)
+{
+    EXPECT_EQ(parse_real("0"), std::optional<double>{0.0});
+    EXPECT_EQ(parse_real("-6.5"), std::optional<double>{-6.5});
+    EXPECT_EQ(parse_real("+3"), std::optional<double>{3.0});
+    EXPECT_EQ(parse_real("1.5e3"), std::optional<double>{1500.0});
+    EXPECT_EQ(parse_real("25E-2"), std::optional<double>{0.25});
+    // Only the text it is given: the digit after it is not part of it.
+    EXPECT_EQ(parse_real(std::string_view{"123"}.substr(0, 2)), std::optional<double>{12.0});
+}
+
+TEST(controlplane_number, text_that_is_not_all_a_finite_number_is_no_real)
+{
+    using namespace std::string_view_literals;
+    for (auto const text : {""sv,   "abc"sv, "1.5xyz"sv, "12abc"sv, "nan"sv, "inf"sv, "-inf"sv, "infinity"sv, "0x10"sv, " 1"sv,
+                            "1 "sv, "1\n"sv, "1\0"sv,    "1.2.3"sv, "1-2"sv, "1e"sv,  "e5"sv,   "-"sv,        "."sv,    "1,5"sv}) {
+        EXPECT_FALSE(parse_real(text).has_value());
+    }
+    // Too large for a double, which strtod answers with an infinity.
+    EXPECT_FALSE(parse_real("1e999").has_value());
+    EXPECT_FALSE(parse_real("-1e999").has_value());
+    // Too small for one is zero to the last bit it has.
+    EXPECT_EQ(parse_real("1e-999"), std::optional<double>{0.0});
+}
+
+TEST(controlplane_number, a_leading_real_may_have_a_unit_after_it)
+{
+    EXPECT_EQ(parse_leading_real("0 dB"), std::optional<double>{0.0});
+    EXPECT_EQ(parse_leading_real("-3.6dB"), std::optional<double>{-3.6});
+    EXPECT_EQ(parse_leading_real("250ms"), std::optional<double>{250.0});
+    EXPECT_EQ(parse_leading_real("5 e"), std::optional<double>{5.0});
+    EXPECT_EQ(parse_leading_real("5e"), std::optional<double>{5.0});
+    EXPECT_EQ(parse_leading_real("1500000"), std::optional<double>{1500000.0});
+    EXPECT_FALSE(parse_leading_real("").has_value());
+    EXPECT_FALSE(parse_leading_real("dB").has_value());
+    EXPECT_FALSE(parse_leading_real("nan").has_value());
+    EXPECT_FALSE(parse_leading_real("inf dB").has_value());
+    EXPECT_FALSE(parse_leading_real("1e999 dB").has_value());
+    // An x is a unit too, except after the 0 that makes it hexadecimal.
+    EXPECT_EQ(parse_leading_real("2x"), std::optional<double>{2.0});
+    EXPECT_EQ(parse_leading_real("10x"), std::optional<double>{10.0});
+    EXPECT_FALSE(parse_leading_real("0x10").has_value());
+    EXPECT_FALSE(parse_leading_real("-0X10").has_value());
 }
 
 TEST_MAIN(statusbar_controlplane, controlplane_number_test)

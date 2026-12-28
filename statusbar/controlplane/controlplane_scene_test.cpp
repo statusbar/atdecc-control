@@ -145,6 +145,40 @@ TEST(scene, a_point_named_many_times_is_matched_once)
     EXPECT_EQ(value_double(resolved.scene.values[0]), -99.0);
 }
 
+// A value that is no finite number sets nothing: the whole line goes to the
+// missing ones, so a report shows what was wrong with it.
+TEST(scene, a_line_whose_value_is_no_number_is_missing_and_sets_nothing)
+{
+    Virtual v;
+    for (std::string const value : {"abc", "1.5xyz", "1.5 dB", "nan", "inf", "1e999", "0x10", "", " "}) {
+        auto const line = "/input/1/gain\t" + value;
+        auto const resolved = scene_from_text(line + "\n", v.adaptor);
+        EXPECT_EQ(resolved.matched, 0u);
+        EXPECT_FALSE(resolved.scene.mask.test(0));
+        EXPECT_EQ(resolved.missing.size(), 1u);
+        EXPECT_TRUE((!resolved.missing.empty()) && (resolved.missing[0] == line));
+    }
+}
+
+// A bad line does not take back what a good one set.
+TEST(scene, a_bad_line_leaves_the_value_an_earlier_line_set)
+{
+    Virtual v;
+    auto const resolved = scene_from_text("/input/1/gain\t-6\n/input/1/gain\tnan\n", v.adaptor);
+    EXPECT_EQ(resolved.matched, 1u);
+    EXPECT_EQ(resolved.missing.size(), 1u);
+    EXPECT_EQ(value_double(resolved.scene.values[0]), -6.0);
+}
+
+TEST(scene, white_space_around_a_value_is_not_part_of_it)
+{
+    Virtual v;
+    auto const resolved = scene_from_text("/input/1/gain\t -6.5 \r\n", v.adaptor);
+    EXPECT_EQ(resolved.matched, 1u);
+    EXPECT_EQ(resolved.missing.size(), 0u);
+    EXPECT_EQ(value_double(resolved.scene.values[0]), -6.5);
+}
+
 //
 // Test Runner
 //

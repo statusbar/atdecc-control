@@ -10,8 +10,8 @@
 #include <system_error>
 
 // Text from a command line, a file or a device, read as a whole number with
-// a range. A caller gets the number or nothing: never one that was wrapped
-// or cut to fit. And the test a double from outside gets before it is cast
+// a range, or as a finite real number. A caller gets the number or nothing:
+// never one that was wrapped or cut to fit. And the test a double from outside gets before it is cast
 // to a narrower type.
 
 namespace statusbar::controlplane {
@@ -37,6 +37,17 @@ std::optional<T> parse_count(std::string_view text, CountRange<T> range) noexcep
     bool const in_range = (value >= range.least) && (value <= range.most);
     return (whole && in_range) ? std::optional<T>{value} : std::nullopt;
 }
+
+/// The whole of @p text as a plain decimal number: digits, with a sign, a
+/// point and an exponent where it has them. Nothing for empty text, for
+/// text with anything else in it (a space, a unit, "nan", "inf", a 0x
+/// prefix) and for a number too large for a double.
+[[nodiscard]] std::optional<double> parse_real(std::string_view text);
+
+/// The plain decimal number @p text starts with, whatever comes after it:
+/// a unit, say. Nothing where parse_real() finds nothing in the number
+/// itself, and nothing for a 0x prefix, whose 0 is not the number meant.
+[[nodiscard]] std::optional<double> parse_leading_real(std::string_view text);
 
 /// True when the cast of @p v to the integer type T is defined: @p v, cut
 /// to a whole number, is one T holds. Never for not-a-number.
