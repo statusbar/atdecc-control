@@ -105,22 +105,41 @@ std::uint16_t be16_at(std::span<std::uint8_t const> b, std::size_t off)
 class Crawler : public net::Pollable
 {
   public:
-    Crawler(std::string const& interface_name, Eui64 target, int& exit_code, std::vector<nanoavb::AemRawDescriptor>& out)
+    /// Passkey that gates the public constructor: only Crawler can mint one, so every one is made
+    /// by create(), while std::make_unique can still reach the constructor.
+    class CreateKey
+    {
+        CreateKey() = default;
+        friend class Crawler;
+    };
+
+    /// Open the socket on @p interface_name, and make the crawler that owns it.
+    /// @return The crawler, never null, or the error the socket's open gave.
+    [[nodiscard]] static auto create(
+        std::string_view interface_name, Eui64 target, int& exit_code, std::vector<nanoavb::AemRawDescriptor>& out)
+        -> StatusValue<std::unique_ptr<Crawler>>
+    {
+        net::RawnetContext context;
+        if (auto const opened = context.open(interface_name, avtp::AVTP_ETHERTYPE, &ATDECC_MULTICAST_MAC); !opened) {
+            return forward_failure(opened);
+        }
+        return std::make_unique<Crawler>(CreateKey{}, target, exit_code, out, std::move(context));
+    }
+
+    /// Call create(), which supplies the key and an open @p context.
+    Crawler(CreateKey, Eui64 target, int& exit_code, std::vector<nanoavb::AemRawDescriptor>& out, net::RawnetContext context)
         : target_{target}
         , exit_code_{exit_code}
         , out_{out}
+        , context_{std::move(context)}
         , controller_{VERIFY_CONTROLLER_ENTITY_ID}
     {
-        // A constructor has nobody to hand the result to. valid() says whether
-        // the socket opened, and main() reads it before the crawler is run.
-        (void)context_.open(interface_name, avtp::AVTP_ETHERTYPE, &ATDECC_MULTICAST_MAC);
         controller_.set_callbacks(controller_callbacks());
         // A tool's start is the edge: it reads the clock and tells the controller.
         controller_.start(sm::Clock::now());
         controller_.discover(target_, sm::Clock::now());
     }
 
-    [[nodiscard]] bool valid() const noexcept { return context_.fd() >= 0; }
     [[nodiscard]] int fd() const noexcept override { return context_.fd(); }
     [[nodiscard]] bool finished() const noexcept override { return done_; }
 
@@ -302,7 +321,7 @@ class Crawler : public net::Pollable
     Eui64 target_;
     int& exit_code_;
     std::vector<nanoavb::AemRawDescriptor>& out_;
-    net::RawnetContext context_{};
+    net::RawnetContext context_;
     nanoavb::NanoAvbAemController controller_;
     std::array<std::uint8_t, 2048> payload_buf_{};
     std::deque<std::pair<std::uint16_t, std::uint16_t>> queue_;
@@ -637,11 +656,13 @@ void run_crawl(std::unique_ptr<Crawler> crawler)
 int crawl(char const* interface_name, Eui64 target, std::vector<nanoavb::AemRawDescriptor>& wire)
 {
     int exit_code = 1;
-    auto crawler = std::make_unique<Crawler>(interface_name, target, exit_code, wire);
-    if (!crawler->valid()) {
-        return fail("cannot open interface (needs cap_net_raw or root)");
+    auto crawler = Crawler::create(interface_name, target, exit_code, wire);
+    if (!crawler) {
+        auto const why = std::format(
+            "cannot open a raw socket on '{}': {} (raw sockets need root/cap_net_raw)", interface_name, crawler.error().message());
+        return fail(why.c_str());
     }
-    run_crawl(std::move(crawler));
+    run_crawl(std::move(*crawler));
     return exit_code;
 }
 
