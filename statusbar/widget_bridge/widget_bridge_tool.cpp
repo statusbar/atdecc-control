@@ -180,13 +180,13 @@ auto offline_service(Options const& o, OfflineState& state) -> std::unique_ptr<a
     if (blob.empty()) {
         return nullptr;
     }
-    auto service = std::make_unique<OfflineControllerService>(std::move(blob));
-    if (!service->valid()) {
-        std::println(stderr, "Error: not a valid .aem descriptor image");
+    auto service = OfflineControllerService::create(std::move(blob));
+    if (!service) {
+        std::println(stderr, "Error: not a valid .aem descriptor image: {}", service.error().message());
         return nullptr;
     }
-    state.service = service.get();
-    return service;
+    state.service = service->get();
+    return std::move(*service);
 }
 
 /// The controller on the network; null, having said why, when the backend
@@ -307,12 +307,12 @@ auto run(
     // entity_model_id costs one map miss).
     static GalaxyWidgetLabels galaxy_labels;
     WidgetBridgeConfig const config = bridge_config(o, site, &galaxy_labels);
-    WidgetBridge bridge{std::move(service), config};
-    if (!bridge.valid()) {
-        std::println(stderr, "Error: cannot bind HTTP server on {}", config.bind.to_string());
+    auto const bridge = WidgetBridge::create(std::move(service), config);
+    if (!bridge) {
+        std::println(stderr, "Error: cannot serve on {}: {}", config.bind.to_string(), bridge.error().message());
         return 1;
     }
-    return start_and_serve(o, state, bridge, config);
+    return start_and_serve(o, state, **bridge, config);
 }
 
 }  // namespace

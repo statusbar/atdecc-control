@@ -1859,6 +1859,24 @@ TEST(widget_bridge, connections_reach_the_browser_and_requests_are_answered)
     EXPECT_TRUE(!find_op(collect(h, client, 3), "result", "incomplete request").empty());
 }
 
+TEST(widget_bridge, create_says_why_no_page_could_reach_the_bridge)
+{
+    Harness const first;
+    auto const addr = first.bridge->http_server().local_addr();
+    EXPECT_TRUE(addr.has_value());
+    WidgetBridgeConfig config;
+    config.bind = *addr;
+    auto const taken = WidgetBridge::create(std::make_unique<FakeService>(), config);
+    EXPECT_FALSE(taken.has_value());
+    EXPECT_TRUE(taken.error() == make_error_code(net::NetError::bind_failed));
+
+    config.bind = net::SocketAddress::ipv4_loopback(0);
+    config.ws_path = "ws";  // no leading slash: no page could ask for it
+    auto const no_route = WidgetBridge::create(std::make_unique<FakeService>(), config);
+    EXPECT_FALSE(no_route.has_value());
+    EXPECT_TRUE(no_route.error() == std::make_error_code(std::errc::invalid_argument));
+}
+
 namespace {
 
 /// The synthetic model as a `.aem` blob — what the offline mode loads.
@@ -1889,12 +1907,13 @@ struct OfflineHarness
 
     OfflineHarness()
     {
-        auto service = std::make_unique<OfflineControllerService>(synthetic_blob());
-        EXPECT_TRUE(service->valid());
+        auto service = OfflineControllerService::create(synthetic_blob());
+        EXPECT_TRUE(service.has_value());
         WidgetBridgeConfig config;
         config.limits.max_connections = 4;
-        bridge = std::make_unique<WidgetBridge>(std::move(service), config);
-        EXPECT_TRUE(bridge->valid());
+        auto made = WidgetBridge::create(std::move(*service), config);
+        EXPECT_TRUE(made.has_value());
+        bridge = std::move(*made);
     }
 
     void turn()

@@ -220,8 +220,19 @@ struct EntityWidgets
 class WidgetBridge : public http::WsEndpoint
 {
   public:
+    /// Listen on the address @p config names and make the bridge there: what the constructor does,
+    /// with the error in place of a bridge no page can reach.
+    /// @return The bridge, never null, or why it cannot listen; invalid_argument when the
+    /// WebSocket path is refused (it does not begin with '/').
+    [[nodiscard]] static auto create(std::unique_ptr<atdecc_tools::ControllerService> service, WidgetBridgeConfig config)
+        -> StatusValue<std::unique_ptr<WidgetBridge>>;
+
+    /// create() is the way to make one. After this, read open_status() before the bridge is run.
     WidgetBridge(std::unique_ptr<atdecc_tools::ControllerService> service, WidgetBridgeConfig config);
 
+    /// Success when pages can reach the bridge, else why not, as create() gives it.
+    [[nodiscard]] auto open_status() const noexcept -> Status const& { return opened_; }
+    /// open_status() as a bool.
     [[nodiscard]] auto valid() const -> bool;
 
     /// The two Pollables to register with the MessageReactor.
@@ -508,6 +519,7 @@ class WidgetBridge : public http::WsEndpoint
     ConnectionModel connections_;
     http::HttpServer http_;
     std::string ws_path_;
+    Status opened_{};  ///< what the constructor's listen and WebSocket route gave
     WidgetLabelProvider* labels_ = nullptr;
     /// The largest WS payload the server's per-connection tx buffer can
     /// stage (ws_send refuses a bigger one FOREVER, not just while

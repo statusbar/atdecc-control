@@ -32,13 +32,27 @@ namespace statusbar::widget_bridge {
 class OfflineControllerService final : public atdecc_tools::ControllerService
 {
   public:
-    /// @p blob is a DescriptorStorage image (`.aem`); the service owns a
-    /// copy. Invalid blobs leave the service constructed but entity-less
-    /// (valid() false).
-    explicit OfflineControllerService(std::vector<std::uint8_t> blob);
-    ~OfflineControllerService() override;
+    /// Passkey that gates the public constructor: only OfflineControllerService can mint one, so
+    /// every one is made by create(), while std::make_unique can still reach the constructor.
+    class CreateKey
+    {
+        CreateKey() = default;
+        friend class OfflineControllerService;
+    };
 
-    [[nodiscard]] auto valid() const noexcept -> bool { return handler_ != nullptr; }
+    /// Read @p blob, a DescriptorStorage image (`.aem`), and make the service that owns it.
+    /// @return The service, never null, or the error the image gave; invalid_argument when it has
+    /// no whole ENTITY descriptor.
+    [[nodiscard]] static auto create(std::vector<std::uint8_t> blob) -> StatusValue<std::unique_ptr<OfflineControllerService>>;
+
+    /// Call create(), which supplies the key, the @p storage that reads @p blob, and the ENTITY
+    /// descriptor @p entity found there.
+    OfflineControllerService(
+        CreateKey,
+        std::vector<std::uint8_t> blob,
+        atdecc::aem::DescriptorStorage const& storage,
+        atdecc::aem::DescriptorEntity const& entity);
+    ~OfflineControllerService() override;
 
     /// The in-process model — the offline scene endpoints read and write
     /// state through these (docs/history/PLAN.md §12.8).
@@ -107,9 +121,6 @@ class OfflineControllerService final : public atdecc_tools::ControllerService
         bool is_read_descriptor{false};
     };
 
-    /// Makes the handler and the model over @p storage.
-    void make_model(atdecc::aem::DescriptorStorage const& storage);
-
     /// Serve a READ_DESCRIPTOR against the model now; queue the outcome for tick().
     void queue_read_descriptor(std::uint16_t desc_type, std::uint16_t desc_index);
 
@@ -124,7 +135,7 @@ class OfflineControllerService final : public atdecc_tools::ControllerService
     void queue_clock_source(
         std::uint16_t command, std::uint8_t status, std::uint16_t desc_index, atdecc::AemCommandCompletion completion);
 
-    std::vector<std::uint8_t> blob_;
+    std::vector<std::uint8_t> blob_;  ///< what the storage behind handler_ and model_ reads
     std::unique_ptr<nanoavb::DescriptorStorageHandler> handler_;
     std::unique_ptr<nanoavb::AemEntityModel> model_;
     atdecc::DiscoveredEntity entity_{};

@@ -90,6 +90,16 @@ auto EntityWidgets::find_matrix(std::uint16_t matrix_index) -> WidgetSpec*
     return nullptr;
 }
 
+auto WidgetBridge::create(std::unique_ptr<ControllerService> service, WidgetBridgeConfig config)
+    -> StatusValue<std::unique_ptr<WidgetBridge>>
+{
+    auto bridge = std::make_unique<WidgetBridge>(std::move(service), std::move(config));
+    if (!bridge->open_status()) {
+        return forward_failure(bridge->open_status());
+    }
+    return bridge;
+}
+
 WidgetBridge::WidgetBridge(std::unique_ptr<ControllerService> service, WidgetBridgeConfig config)
     : ctrl_{std::move(service), config.controller_limits}
     , limits_{config.bridge_limits}
@@ -100,7 +110,8 @@ WidgetBridge::WidgetBridge(std::unique_ptr<ControllerService> service, WidgetBri
     // length); a little extra slack costs one short frame, never a wedge.
     , max_ws_payload_{config.limits.max_response_head > 16 ? config.limits.max_response_head - 16 : 0}
 {
-    (void)http_.add_ws_route(ws_path_, *this);
+    bool const routed = http_.add_ws_route(ws_path_, *this);
+    opened_ = routed ? http_.open_status() : Status{failure(std::errc::invalid_argument)};
     // Read each new listener's inputs at discovery (GET_RX_STATE), so its
     // connections are known before any controller changes them.
     ctrl_.set_auto_probe_rx_state(true);
@@ -108,7 +119,7 @@ WidgetBridge::WidgetBridge(std::unique_ptr<ControllerService> service, WidgetBri
 
 auto WidgetBridge::valid() const -> bool
 {
-    return http_.valid();
+    return opened_.has_value();
 }
 
 // ---- pump -------------------------------------------------------------------

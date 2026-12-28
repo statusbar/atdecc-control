@@ -43,14 +43,15 @@ struct SceneHarness
         : ns{controlplane_devices::build_galaxy_816_namespace()}
         , model{galaxy_proxy::build_galaxy_proxy_aem_model(ns, galaxy_proxy::galaxy_model_banks("GX-816"))}
     {
-        auto svc = std::make_unique<OfflineControllerService>(model.blob);
-        EXPECT_TRUE(svc->valid());
-        service = svc.get();
+        auto svc = OfflineControllerService::create(model.blob);
+        EXPECT_TRUE(svc.has_value());
+        service = svc->get();
         WidgetBridgeConfig config;
         config.limits.max_connections = 4;
         config.limits.max_body = 1U << 20U;  // a full scene body is ~130 KiB
-        bridge = std::make_unique<WidgetBridge>(std::move(svc), config);
-        EXPECT_TRUE(bridge->valid());
+        auto made = WidgetBridge::create(std::move(*svc), config);
+        EXPECT_TRUE(made.has_value());
+        bridge = std::move(*made);
         scenes = std::make_unique<OfflineGalaxyScenes>(ns, model.binding, *service, *bridge);
         EXPECT_TRUE(scenes->register_routes());
     }

@@ -102,28 +102,28 @@ auto selector_payload(std::uint16_t desc_index, SignalSource const& source) -> A
 
 }  // namespace
 
-OfflineControllerService::OfflineControllerService(std::vector<std::uint8_t> blob)
-    : blob_{std::move(blob)}
+auto OfflineControllerService::create(std::vector<std::uint8_t> blob) -> StatusValue<std::unique_ptr<OfflineControllerService>>
 {
-    auto storage = DescriptorStorage::create(std::span<std::uint8_t const>{blob_});
-    if (!storage.has_value()) {
-        return;
+    // The storage reads the vector's bytes where they are, and a move of the vector leaves them there.
+    auto const storage = DescriptorStorage::create(std::span<std::uint8_t const>{blob});
+    if (!storage) {
+        return forward_failure(storage);
     }
-    make_model(*storage);
-    auto const desc = entity_descriptor(*storage);
-    if (!desc.has_value()) {
-        handler_.reset();
-        model_.reset();
-        return;
+    auto const entity = entity_descriptor(*storage);
+    if (!entity.has_value()) {
+        return failure(std::errc::invalid_argument);
     }
-    fill_discovered(entity_, *desc);
+    return std::make_unique<OfflineControllerService>(CreateKey{}, std::move(blob), *storage, *entity);
 }
 
-void OfflineControllerService::make_model(DescriptorStorage const& storage)
+OfflineControllerService::OfflineControllerService(
+    CreateKey, std::vector<std::uint8_t> blob, DescriptorStorage const& storage, DescriptorEntity const& entity)
+    : blob_{std::move(blob)}
+    , handler_{std::make_unique<nanoavb::DescriptorStorageHandler>(storage)}
+    , model_{std::make_unique<nanoavb::AemEntityModel>(*handler_, storage)}
 {
-    handler_ = std::make_unique<nanoavb::DescriptorStorageHandler>(storage);
     handler_->manage_object_names();  // SET_NAME renames stick (RAM, like SETs)
-    model_ = std::make_unique<nanoavb::AemEntityModel>(*handler_, storage);
+    fill_discovered(entity_, entity);
 }
 
 OfflineControllerService::~OfflineControllerService() = default;
@@ -135,7 +135,7 @@ void OfflineControllerService::set_sink(atdecc_tools::ControllerServiceSink sink
 
 void OfflineControllerService::start()
 {
-    if (valid() && (!announced_) && sink_.on_entity_added) {
+    if ((!announced_) && sink_.on_entity_added) {
         announced_ = true;
         sink_.on_entity_added(entity_);
     }
@@ -143,7 +143,7 @@ void OfflineControllerService::start()
 
 auto OfflineControllerService::find_entity(Eui64 const& id) const -> DiscoveredEntity const*
 {
-    if (valid() && (entity_.adpdu.entity_id == id)) {
+    if (entity_.adpdu.entity_id == id) {
         return &entity_;
     }
     return nullptr;
@@ -196,7 +196,7 @@ auto OfflineControllerService::send_aem_command(
     Eui64 const& target, std::uint16_t command_code, std::span<std::uint8_t const> payload, atdecc::AemCommandCompletion completion)
     -> bool
 {
-    if ((!valid()) || (target != entity_.adpdu.entity_id)) {
+    if (target != entity_.adpdu.entity_id) {
         return false;
     }
     queue_command(command_code, payload, std::move(completion));
@@ -205,7 +205,7 @@ auto OfflineControllerService::send_aem_command(
 
 auto OfflineControllerService::read_descriptor(Eui64 const& target, std::uint16_t desc_type, std::uint16_t desc_index) -> bool
 {
-    if ((!valid()) || (target != entity_.adpdu.entity_id)) {
+    if (target != entity_.adpdu.entity_id) {
         return false;
     }
     queue_read_descriptor(desc_type, desc_index);
@@ -224,7 +224,7 @@ void OfflineControllerService::queue_read_descriptor(std::uint16_t desc_type, st
 
 auto OfflineControllerService::register_unsolicited(Eui64 const& target, atdecc::AemCommandCompletion completion) -> bool
 {
-    if ((!valid()) || (target != entity_.adpdu.entity_id)) {
+    if (target != entity_.adpdu.entity_id) {
         return false;
     }
     queue_command(AEM_COMMAND_REGISTER_UNSOLICITED_NOTIFICATION, {}, std::move(completion));
@@ -239,7 +239,7 @@ auto OfflineControllerService::set_signal_selector(
     std::uint16_t signal_output,
     atdecc::AemCommandCompletion completion) -> bool
 {
-    if ((!valid()) || (target != entity_.adpdu.entity_id)) {
+    if (target != entity_.adpdu.entity_id) {
         return false;
     }
     auto const payload = selector_payload(desc_index, signal_source(signal_type, signal_index, signal_output));
@@ -250,7 +250,7 @@ auto OfflineControllerService::set_signal_selector(
 auto OfflineControllerService::get_signal_selector(
     Eui64 const& target, std::uint16_t desc_index, atdecc::AemCommandCompletion completion) -> bool
 {
-    if ((!valid()) || (target != entity_.adpdu.entity_id)) {
+    if (target != entity_.adpdu.entity_id) {
         return false;
     }
     AemControlPayloadHeader header{};
@@ -304,7 +304,7 @@ auto OfflineControllerService::set_clock_source(
     std::uint16_t const clock_source_index,
     atdecc::AemCommandCompletion completion) -> bool
 {
-    if ((!valid()) || (target != entity_.adpdu.entity_id)) {
+    if (target != entity_.adpdu.entity_id) {
         return false;
     }
     auto const domain = clock_domain(desc_index);
@@ -322,7 +322,7 @@ auto OfflineControllerService::set_clock_source(
 auto OfflineControllerService::get_clock_source(
     Eui64 const& target, std::uint16_t const desc_index, atdecc::AemCommandCompletion completion) -> bool
 {
-    if ((!valid()) || (target != entity_.adpdu.entity_id)) {
+    if (target != entity_.adpdu.entity_id) {
         return false;
     }
     std::uint8_t const status = clock_domain(desc_index).has_value() ? AEM_STATUS_SUCCESS : AEM_STATUS_NO_SUCH_DESCRIPTOR;

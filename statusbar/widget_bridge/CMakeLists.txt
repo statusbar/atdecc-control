@@ -26,6 +26,7 @@ statusbar_add_module(
   clock_domains_test.cpp
   connection_model_test.cpp
   galaxy_widget_labels_test.cpp
+  offline_service_test.cpp
   widget_bridge_options_test.cpp
   widget_bridge_test.cpp
   widget_json_test.cpp
