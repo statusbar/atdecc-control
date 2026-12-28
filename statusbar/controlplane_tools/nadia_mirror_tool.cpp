@@ -69,20 +69,29 @@ void print_raw(std::string_view line)
     fputc('\n', stdout);
 }
 
-int dump_all(GalaxyClient& client, NadiaMirror& mirror)
+/// Asks for every value and takes what comes back; false, having said why, when a request does not go out.
+bool query_all(GalaxyClient& client, NadiaMirror& mirror)
 {
     for (auto const& pattern : mirror.ns().patterns) {
         if (!client.send(nadia_get(pattern.addresses))) {
             fprintf(stderr, "send failed: %s\n", client.error().c_str());
-            return 1;
+            return false;
         }
         client.drain(300, 30000, [&](std::string_view line) { mirror.consume_line(line, now_ns()); });
     }
+    return true;
+}
 
+void print_reported(NadiaMirror const& mirror)
+{
     auto const& ns = mirror.ns();
     mirror.reported().for_each_set(
         [&](controlplane::ControlPointId h) { printf("%s\t%s\n", ns.adaptor.address_of(h).c_str(), mirror.value_of(h).c_str()); });
+}
 
+void print_summary(NadiaMirror const& mirror)
+{
+    auto const& ns = mirror.ns();
     auto missing = mirror.missing();
     fprintf(
         stderr,
@@ -95,8 +104,14 @@ int dump_all(GalaxyClient& client, NadiaMirror& mirror)
         mirror.unknown_address_count(),
         mirror.unknown_names().size(),
         mirror.other_count());
+}
+
+/// The first forty of the points the device did not report.
+void print_missing(NadiaMirror const& mirror)
+{
+    auto const& ns = mirror.ns();
     std::size_t listed = 0;
-    missing.for_each_set([&](controlplane::ControlPointId h) {
+    mirror.missing().for_each_set([&](controlplane::ControlPointId h) {
         if (listed++ < 40) {
             fprintf(stderr, "missing: %s\n", ns.adaptor.address_of(h).c_str());
         }
@@ -104,9 +119,28 @@ int dump_all(GalaxyClient& client, NadiaMirror& mirror)
     if (listed > 40) {
         fprintf(stderr, "missing: ... %zu more\n", listed - 40);
     }
+}
+
+void print_unknown(NadiaMirror const& mirror)
+{
     for (auto const& n : mirror.unknown_names()) {
         fprintf(stderr, "unknown: %s\n", n.c_str());
     }
+    if (mirror.refused_unknown_names() != 0) {
+        fprintf(
+            stderr, "unknown: ... %llu more reports, not kept\n", static_cast<unsigned long long>(mirror.refused_unknown_names()));
+    }
+}
+
+int dump_all(GalaxyClient& client, NadiaMirror& mirror)
+{
+    if (!query_all(client, mirror)) {
+        return 1;
+    }
+    print_reported(mirror);
+    print_summary(mirror);
+    print_missing(mirror);
+    print_unknown(mirror);
     return 0;
 }
 

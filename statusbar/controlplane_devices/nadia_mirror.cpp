@@ -11,12 +11,13 @@ namespace statusbar::controlplane_devices {
 
 using controlplane::ControlPointId;
 
-NadiaMirror::NadiaMirror(NadiaNamespace ns)
+NadiaMirror::NadiaMirror(NadiaNamespace ns, UnknownNameLimits const unknown_limits)
     : ns_(std::move(ns))
     , instance_(ns_.model, controlplane::Role::controller)
     , values_(ns_.size())
     , reported_(ns_.size())
     , populated_(ns_.size())
+    , unknown_names_(unknown_limits)
 {}
 
 std::optional<ControlPointId> NadiaMirror::consume_line(std::string_view line, std::uint64_t now_ns)
@@ -35,16 +36,19 @@ std::optional<ControlPointId> NadiaMirror::consume_line(std::string_view line, s
         ++unknown_address_count_;
         return std::nullopt;
     }
+    return take_report(parsed.name, parsed.value, now_ns);
+}
+
+std::optional<ControlPointId> NadiaMirror::take_report(
+    std::string_view const name, std::string_view const value, std::uint64_t const now_ns)
+{
     ++value_report_count_;
-    auto h = ns_.resolve_name(parsed.name);
+    auto h = ns_.resolve_name(name);
     if (!h) {
-        std::string name(parsed.name);
-        if (std::find(unknown_names_.begin(), unknown_names_.end(), name) == unknown_names_.end()) {
-            unknown_names_.push_back(std::move(name));
-        }
+        unknown_names_.note(name);
         return std::nullopt;
     }
-    store(*h, parsed.value, now_ns);
+    store(*h, value, now_ns);
     return h;
 }
 

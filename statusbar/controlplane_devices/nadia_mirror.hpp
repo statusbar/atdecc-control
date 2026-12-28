@@ -3,6 +3,7 @@
 #pragma once
 
 #include "statusbar/controlplane_devices/nadia_schema.hpp"
+#include "statusbar/controlplane_devices/unknown_names.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -23,7 +24,7 @@ namespace statusbar::controlplane_devices {
 class NadiaMirror
 {
   public:
-    explicit NadiaMirror(NadiaNamespace ns);
+    explicit NadiaMirror(NadiaNamespace ns, UnknownNameLimits unknown_limits = {});
 
     NadiaNamespace const& ns() const noexcept { return ns_; }
     controlplane::Instance const& instance() const noexcept { return instance_; }
@@ -55,13 +56,19 @@ class NadiaMirror
     /// Namespace points the device has not reported.
     controlplane::Bitset missing() const;
 
-    std::vector<std::string> const& unknown_names() const noexcept { return unknown_names_; }
+    /// Names the device reported that the namespace does not have, in
+    /// first-seen order, up to the limits.
+    std::vector<std::string> const& unknown_names() const noexcept { return unknown_names_.names(); }
+    /// Reports of unknown names past the limits: counted, not kept.
+    std::uint64_t refused_unknown_names() const noexcept { return unknown_names_.refused(); }
 
     std::size_t value_report_count() const noexcept { return value_report_count_; }
     std::size_t unknown_address_count() const noexcept { return unknown_address_count_; }
     std::size_t other_count() const noexcept { return other_count_; }
 
   private:
+    /// A value report of @p name; its handle where the namespace knows it.
+    std::optional<controlplane::ControlPointId> take_report(std::string_view name, std::string_view value, std::uint64_t now_ns);
     void store(controlplane::ControlPointId h, std::string_view value, std::uint64_t now_ns);
 
     NadiaNamespace ns_;
@@ -69,7 +76,7 @@ class NadiaMirror
     std::vector<std::string> values_;
     controlplane::Bitset reported_;
     controlplane::Bitset populated_;
-    std::vector<std::string> unknown_names_;
+    UnknownNames unknown_names_;
     std::size_t value_report_count_ = 0;
     std::size_t unknown_address_count_ = 0;
     std::size_t other_count_ = 0;

@@ -71,4 +71,14 @@ TEST(galaxy_mirror, reconciliation)
 // Test Runner
 //
 
+TEST(galaxy_mirror, unknown_paths_are_kept_up_to_the_limit_and_the_rest_are_counted)
+{
+    GalaxyMirror m{build_galaxy_816_namespace(), {.names = 2}};
+    m.consume_line("/x/1='1'", 1);
+    m.consume_line("/x/2='1'", 1);
+    m.consume_line("/x/3='1'", 1);
+    EXPECT_EQ(m.unknown_paths().size(), 2u);
+    EXPECT_EQ(m.refused_unknown_paths(), 1u);
+}
+
 TEST_MAIN(statusbar_controlplane_devices, galaxy_mirror_test)

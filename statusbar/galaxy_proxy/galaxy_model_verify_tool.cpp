@@ -32,6 +32,7 @@
 #include "statusbar/atdecc/atdecc_aem_control_values.hpp"
 #include "statusbar/atdecc/atdecc_aem_descriptor.hpp"
 #include "statusbar/atdecc/atdecc_descriptor_storage.hpp"
+#include "statusbar/atdecc_tools/atdecc_controller_limits.hpp"
 #include "statusbar/avtp/avtp.hpp"
 #include "statusbar/buffer/span_utils.hpp"
 #include "statusbar/controlplane_devices/galaxy_client.hpp"
@@ -205,6 +206,7 @@ class Crawler : public net::Pollable
     }
 
     static constexpr int MAX_INFLIGHT = 4;
+    static constexpr std::size_t MOST_DESCRIPTORS = atdecc_tools::ControllerLimits{}.descriptors_per_configuration;
     static constexpr std::int64_t TIMEOUT_NS = 60'000'000'000;
 
     void finish(int code)
@@ -215,8 +217,14 @@ class Crawler : public net::Pollable
 
     void enqueue(std::uint16_t type, std::uint16_t index)
     {
-        if (queued_.insert({type, index}).second) {
-            queue_.push_back({type, index});
+        if (done_ || (!queued_.insert({type, index}).second)) {
+            return;
+        }
+        queue_.push_back({type, index});
+        if (queued_.size() > MOST_DESCRIPTORS) {
+            // Half a model proves nothing, so the crawl ends here.
+            fprintf(stderr, "FAIL: the entity lists more than %zu descriptors\n", MOST_DESCRIPTORS);
+            finish(1);
         }
     }
 

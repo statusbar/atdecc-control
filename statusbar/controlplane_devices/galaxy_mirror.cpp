@@ -64,11 +64,12 @@ GalaxyMirror::GalaxyMirror()
     : GalaxyMirror(build_galaxy_816_namespace())
 {}
 
-GalaxyMirror::GalaxyMirror(GalaxyNamespace ns)
+GalaxyMirror::GalaxyMirror(GalaxyNamespace ns, UnknownNameLimits const unknown_limits)
     : ns_(std::move(ns))
     , instance_(ns_.model, controlplane::Role::controller)
     , values_(ns_.size())
     , reported_(ns_.size())
+    , unknown_paths_(unknown_limits)
 {}
 
 std::optional<ControlPointId> GalaxyMirror::consume_line(std::string_view line, std::uint64_t now_ns)
@@ -86,21 +87,29 @@ std::optional<ControlPointId> GalaxyMirror::consume_line(std::string_view line, 
         case GalaxyLineKind::value:
             break;
     }
+    return take_report(parsed.path, parsed.value, now_ns);
+}
+
+std::optional<ControlPointId> GalaxyMirror::take_report(
+    std::string_view const path, std::string_view const value, std::uint64_t const now_ns)
+{
     ++value_report_count_;
-    auto h = ns_.resolve_address(parsed.path);
+    auto h = ns_.resolve_address(path);
     if (!h) {
-        std::string path(parsed.path);
-        if (std::find(unknown_paths_.begin(), unknown_paths_.end(), path) == unknown_paths_.end()) {
-            unknown_paths_.push_back(std::move(path));
-        }
+        unknown_paths_.note(path);
         return std::nullopt;
     }
-    values_[*h].assign(parsed.value);
-    reported_.set(*h);
-    if (auto bits = scalar_bits(values_[*h])) {
-        instance_.set_reported(*h, *bits, now_ns);
-    }
+    store(*h, value, now_ns);
     return h;
+}
+
+void GalaxyMirror::store(ControlPointId const h, std::string_view const value, std::uint64_t const now_ns)
+{
+    values_[h].assign(value);
+    reported_.set(h);
+    if (auto bits = scalar_bits(values_[h])) {
+        instance_.set_reported(h, *bits, now_ns);
+    }
 }
 
 void GalaxyMirror::record_local_set(ControlPointId h, std::string_view value, std::uint64_t now_ns)

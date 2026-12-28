@@ -25,6 +25,7 @@ statusbar_add_module(
   nadia_ascii_test.cpp
   nadia_discover_test.cpp
   nadia_mirror_test.cpp
+  unknown_names_test.cpp
   nadia_schema_test.cpp
   FUNCTIONAL_TESTS
   galaxy_client_functional_test.cpp
