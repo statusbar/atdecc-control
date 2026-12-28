@@ -254,6 +254,19 @@ TEST(galaxy_schema, describe_response_shape)
     EXPECT_TRUE(log_response.find("TIME=\"2019-08-08T05:21:09\"") != std::string::npos);
 }
 
+TEST(galaxy_schema, a_value_text_is_a_scalar_only_as_a_boolean_or_a_plain_number)
+{
+    EXPECT_EQ(galaxy_scalar_of("true"), std::optional<double>{1.0});
+    EXPECT_EQ(galaxy_scalar_of("false"), std::optional<double>{0.0});
+    EXPECT_EQ(galaxy_scalar_of("-6.5"), std::optional<double>{-6.5});
+    EXPECT_FALSE(galaxy_scalar_of("").has_value());
+    EXPECT_FALSE(galaxy_scalar_of("Vocal L").has_value());
+    EXPECT_FALSE(galaxy_scalar_of("12abc").has_value());
+    EXPECT_FALSE(galaxy_scalar_of("0x0").has_value());
+    EXPECT_FALSE(galaxy_scalar_of("nan").has_value());
+    EXPECT_FALSE(galaxy_scalar_of("1e999").has_value());
+}
+
 //
 // Test Runner
 //

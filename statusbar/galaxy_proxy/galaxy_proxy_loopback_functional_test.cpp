@@ -624,6 +624,10 @@ TEST(galaxy_proxy, a_report_the_wire_type_cannot_hold_leaves_the_served_value_as
     EXPECT_EQ(served(), -12.f);
     report("-1e39", "-4");
     EXPECT_EQ(served(), -12.f);
+    report("garbage", "-6");
+    EXPECT_EQ(served(), -12.f);
+    report("12abc", "-7");
+    EXPECT_EQ(served(), -12.f);
     // The next good report is served.
     report("-7.5", "-5");
     EXPECT_EQ(served(), -7.5f);

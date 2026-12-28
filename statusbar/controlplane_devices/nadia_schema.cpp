@@ -468,19 +468,6 @@ std::optional<double> boolean_scalar_of(std::string_view value)
     return std::nullopt;
 }
 
-/// The number @p value starts with; nullopt when it starts with none.
-std::optional<double> leading_number_of(std::string_view value)
-{
-    std::string text(value);
-    char* end = nullptr;
-    double num = std::strtod(text.c_str(), &end);
-    if (end == text.c_str()) {
-        return std::nullopt;
-    }
-    // A trailing unit suffix ("dB", "ms") after the number is tolerated.
-    return num;
-}
-
 }  // namespace
 
 std::optional<double> nadia_scalar_of(NadiaValueKind kind, double floor, std::string_view value)
@@ -495,7 +482,8 @@ std::optional<double> nadia_scalar_of(NadiaValueKind kind, double floor, std::st
     if ((value == "-inf") || (value == "-Inf") || (value == "-INF")) {
         return floor;
     }
-    return leading_number_of(value);
+    // A trailing unit suffix ("dB", "ms") after the number is tolerated.
+    return controlplane::parse_leading_real(value);
 }
 
 std::string nadia_format_value(NadiaValueKind kind, double value)

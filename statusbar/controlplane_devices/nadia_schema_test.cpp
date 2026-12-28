@@ -211,6 +211,10 @@ TEST(nadia_schema, scalar_projection)
     EXPECT_FALSE(nadia_scalar_of(K::text, 0.0, "Vox").has_value());
     EXPECT_FALSE(nadia_scalar_of(K::decibels, -90.0, "").has_value());
     EXPECT_FALSE(nadia_scalar_of(K::decibels, -90.0, "abc").has_value());
+    EXPECT_FALSE(nadia_scalar_of(K::decibels, -90.0, "nan").has_value());
+    EXPECT_FALSE(nadia_scalar_of(K::decibels, -90.0, "inf").has_value());
+    EXPECT_FALSE(nadia_scalar_of(K::decibels, -90.0, "1e999").has_value());
+    EXPECT_FALSE(nadia_scalar_of(K::integer, 0.0, "0x10").has_value());
 
     EXPECT_TRUE(nadia_format_value(K::boolean, 1.0) == "true");
     EXPECT_TRUE(nadia_format_value(K::boolean, 0.0) == "false");

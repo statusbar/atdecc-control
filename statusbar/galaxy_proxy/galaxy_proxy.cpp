@@ -69,18 +69,22 @@ std::string format_value(GalaxyNamespace const& ns, ControlPointId h, double val
     return buf;
 }
 
-/// The point's current numeric value as mirrored (schema default until the
-/// device reports).
+/// The point's current numeric value as mirrored: what the device reported,
+/// or nothing when that text is no number; the schema's default until it
+/// reports, and 0 for a default that is no number.
+std::optional<double> mirrored_scalar(controlplane_devices::GalaxyMirror const& mirror, ControlPointId h)
+{
+    if (mirror.reported().test(h)) {
+        return controlplane_devices::galaxy_scalar_of(mirror.value_of(h));
+    }
+    return controlplane_devices::galaxy_scalar_of(mirror.ns().defaults[h]).value_or(0.0);
+}
+
+/// The value a control or a cell is served with. 0 stands for a report that
+/// is no number; the callers have asked first whether what is mirrored fits.
 double mirrored_value(controlplane_devices::GalaxyMirror const& mirror, ControlPointId h)
 {
-    auto const& s = mirror.reported().test(h) ? mirror.value_of(h) : mirror.ns().defaults[h];
-    if (s == "true") {
-        return 1.0;
-    }
-    if (s == "false") {
-        return 0.0;
-    }
-    return std::strtod(s.c_str(), nullptr);
+    return mirrored_scalar(mirror, h).value_or(0.0);
 }
 
 double decode_element(std::uint16_t value_type, std::span<std::uint8_t const> bytes)
@@ -221,12 +225,12 @@ std::optional<SignalSource> mirrored_selector_source(
     if (!bound) {
         return std::nullopt;
     }
-    auto const mode = mirrored_value(mirror, *bound);
-    bool const listed = (mode >= 0.0) && (mode < double(GALAXY_INPUT_MODE_COUNT));
+    auto const mode = mirrored_scalar(mirror, *bound);
+    bool const listed = mode.has_value() && (*mode >= 0.0) && (*mode < double(GALAXY_INPUT_MODE_COUNT));
     if (!listed) {
         return std::nullopt;
     }
-    return galaxy_input_mode_source(std::uint16_t(mode));
+    return galaxy_input_mode_source(std::uint16_t(*mode));
 }
 
 }  // namespace
@@ -335,12 +339,11 @@ bool GalaxyProxy::send_southbound_set(ControlPointId h, double value)
     // Echo suppression: a value already at the mirrored state needs no set;
     // this is also what terminates the set -> echo -> re-apply loop, and
     // what makes write-current-value-back a safe northbound exercise.
-    if (value == mirrored_value(mirror_, h)) {
+    if (value == mirrored_scalar(mirror_, h)) {
         return true;
     }
-    auto const& path = mirror_.ns().adaptor.address_of(h);
     auto formatted = format_value(mirror_.ns(), h, value);
-    if (!client_.send(controlplane_devices::galaxy_set(path, formatted))) {
+    if (!client_.send(controlplane_devices::galaxy_set(mirror_.ns().adaptor.address_of(h), formatted))) {
         return false;
     }
     // Optimistic local echo: the device does not push every change made
@@ -368,7 +371,8 @@ std::uint8_t GalaxyProxy::northbound_write_refusal(std::uint16_t control_index, 
 
 bool GalaxyProxy::mirrored_element_fits(std::uint16_t value_type, ControlPointId h) const
 {
-    return element_fits(value_type, schema_to_wire_value(mirror_.ns(), h, mirrored_value(mirror_, h)));
+    auto const value = mirrored_scalar(mirror_, h);
+    return value.has_value() && element_fits(value_type, schema_to_wire_value(mirror_.ns(), h, *value));
 }
 
 bool GalaxyProxy::mirrored_control_fits(std::uint16_t control_index) const

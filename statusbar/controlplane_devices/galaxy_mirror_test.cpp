@@ -67,6 +67,20 @@ TEST(galaxy_mirror, reconciliation)
     EXPECT_EQ(m.reported().count(), 1u);
 }
 
+// The text is kept, for who asks what the device said; the Instance, which
+// holds numbers, keeps the one it had.
+TEST(galaxy_mirror, a_report_that_is_no_finite_number_does_not_reach_the_instance)
+{
+    GalaxyMirror m;
+    auto const h = m.consume_line("/processing/input/1/gain='-6.5'", 1000);
+    EXPECT_TRUE(h.has_value());
+    for (std::string const text : {"1e999", "nan", "inf", "12abc", "0x10"}) {
+        EXPECT_TRUE(m.consume_line("/processing/input/1/gain='" + text + "'", 2000).has_value());
+        EXPECT_TRUE(m.value_of(*h) == text);
+        EXPECT_EQ(value_double(m.instance().read(*h).reported), -6.5);
+    }
+}
+
 //
 // Test Runner
 //

@@ -3,9 +3,10 @@
 
 #include "statusbar/controlplane_devices/galaxy_schema.hpp"
 
+#include "statusbar/controlplane/controlplane_number.hpp"
+
 #include <cassert>
 #include <charconv>
-#include <cstdlib>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -739,37 +740,6 @@ std::string default_value_of(GalaxyPoint const& p)
     return alias_entry && alias_entry->def ? std::string(alias_entry->def) : p.default_value;
 }
 
-/// True when @p s is not empty and every character of it is one a plain
-/// decimal number is written with (no hex, no inf/nan).
-bool has_decimal_form(std::string const& s)
-{
-    bool numeric = !s.empty();
-    for (char c : s) {
-        if (((c < '0') || (c > '9')) && (c != '-') && (c != '+') && (c != '.') && (c != 'e') && (c != 'E')) {
-            numeric = false;
-            break;
-        }
-    }
-    return numeric;
-}
-
-/// The number @p s holds; nullopt when @p s is not a plain decimal
-/// number. Floating-point from_chars needs a newer macOS deployment
-/// target, so the form is validated by hand and strtod does the
-/// conversion.
-std::optional<double> numeric_default_of(std::string const& s)
-{
-    if (!has_decimal_form(s)) {
-        return std::nullopt;
-    }
-    char* end = nullptr;
-    double num = std::strtod(s.c_str(), &end);
-    if (end != (s.c_str() + s.size())) {
-        return std::nullopt;
-    }
-    return num;
-}
-
 /// Gives @p d the range and units of @p path. They come from the live
 /// device's describe metadata (galaxy_schema_ranges.inc, folded from
 /// captures/); a path with no entry keeps what @p d has.
@@ -792,7 +762,7 @@ controlplane::ControlPointDesc describe_point(GalaxyPoint const& p, std::string 
     if (p.read_only) {
         d.flags = controlplane::PointFlags::read_only;
     }
-    if (auto const num = numeric_default_of(default_value)) {
+    if (auto const num = controlplane::parse_real(default_value)) {
         d.def = *num;
     }
     apply_range(d, p.path);
@@ -940,6 +910,17 @@ std::string galaxy_describe_response(GalaxyNamespace const& ns, ControlPointId h
     Selector one(ns.size());
     one.set(h);
     return galaxy_describe_response(ns, one);
+}
+
+std::optional<double> galaxy_scalar_of(std::string_view value)
+{
+    if (value == "true") {
+        return 1.0;
+    }
+    if (value == "false") {
+        return 0.0;
+    }
+    return controlplane::parse_real(value);
 }
 
 }  // namespace statusbar::controlplane_devices

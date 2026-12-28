@@ -63,16 +63,7 @@ int usage()
 /// (names, dates, log text) are not.
 bool is_scalar_point(GalaxyNamespace const& ns, ControlPointId h)
 {
-    auto const& def = ns.defaults[h];
-    if ((def == "true") || (def == "false")) {
-        return true;
-    }
-    if (def.empty()) {
-        return false;
-    }
-    char* end = nullptr;
-    (void)std::strtod(def.c_str(), &end);
-    return end == (def.c_str() + def.size());
+    return galaxy_scalar_of(ns.defaults[h]).has_value();
 }
 
 /// Every scalar point of @p ns that can be written.
@@ -180,10 +171,8 @@ Options read_options(int argc, char** argv)
 void seed_from_defaults(Instance& virt, GalaxyNamespace const& ns)
 {
     for (ControlPointId h = 0; h < ns.size(); ++h) {
-        if (is_scalar_point(ns, h)) {
-            auto const& def = ns.defaults[h];
-            double v = def == "true" ? 1.0 : def == "false" ? 0.0 : std::strtod(def.c_str(), nullptr);
-            virt.set_local(h, value_bits(v), 0);
+        if (auto const value = galaxy_scalar_of(ns.defaults[h])) {
+            virt.set_local(h, value_bits(*value), 0);
         }
     }
 }

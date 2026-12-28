@@ -103,4 +103,10 @@ std::string galaxy_describe_response(GalaxyNamespace const& ns, controlplane::Se
 
 std::string galaxy_describe_response(GalaxyNamespace const& ns, controlplane::ControlPointId h);
 
+/// The scalar a value's text stands for, in a device's report and in the
+/// schema's defaults alike: 1 or 0 for true and false, and a plain decimal
+/// number as itself. Nothing for any other text: names, hex ids, dates, and
+/// a number too large for a double.
+std::optional<double> galaxy_scalar_of(std::string_view value);
+
 }  // namespace statusbar::controlplane_devices
