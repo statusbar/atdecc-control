@@ -257,7 +257,7 @@ TEST(galaxy_aem, validates_cleanly)
 
 // The proxy serves a point as the number its value text stands for, so one
 // whose text is no number could never be served. The log message is the
-// model's one text control, and no report of it is served.
+// model's one text control and is served as its text.
 TEST(galaxy_aem_model, every_point_with_a_descriptor_has_a_scalar_default)
 {
     auto const& names = ns();
@@ -265,12 +265,12 @@ TEST(galaxy_aem_model, every_point_with_a_descriptor_has_a_scalar_default)
     for (controlplane::ControlPointId h = 0; h < names.size(); ++h) {
         auto const type = model.binding.address_of(h).descriptor_type;
         bool const has_descriptor = (type == 0x001a) || (type == 0x001b) || (type == 0x001d);
-        bool const served = has_descriptor && (names.adaptor.address_of(h) != "/status/log_message");
+        bool const a_number = has_descriptor && (names.adaptor.address_of(h) != "/status/log_message");
         bool const scalar = controlplane_devices::galaxy_scalar_of(names.defaults[h]).has_value();
-        if (served && (!scalar)) {
+        if (a_number && (!scalar)) {
             fprintf(stderr, "%s default '%s'\n", names.adaptor.address_of(h).c_str(), names.defaults[h].c_str());
         }
-        EXPECT_TRUE((!served) || scalar);
+        EXPECT_TRUE((!a_number) || scalar);
     }
 }
 

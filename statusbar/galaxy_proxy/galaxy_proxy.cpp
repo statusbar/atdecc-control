@@ -8,6 +8,7 @@
 #include "statusbar/atdecc/atdecc_aem_control_values.hpp"
 #include "statusbar/buffer/span_utils.hpp"
 #include "statusbar/controlplane/controlplane_number.hpp"
+#include "statusbar/controlplane/controlplane_text.hpp"
 #include "statusbar/controlplane_devices/galaxy_ascii.hpp"
 
 #include <chrono>
@@ -405,6 +406,9 @@ std::uint8_t GalaxyProxy::northbound_write_refusal(std::uint16_t control_index, 
         return AEM_STATUS_NO_SUCH_DESCRIPTOR;
     }
     auto const& info = control_info_[control_index];
+    if (info.is_text()) {
+        return AEM_STATUS_NOT_SUPPORTED;  // its one text control reports: no text is set on the device
+    }
     return control_values_fit(values.size(), info.count, info.element_size) ? AEM_STATUS_SUCCESS : AEM_STATUS_BAD_ARGUMENTS;
 }
 
@@ -417,6 +421,9 @@ bool GalaxyProxy::mirrored_element_fits(std::uint16_t value_type, ControlPointId
 bool GalaxyProxy::mirrored_control_fits(std::uint16_t control_index) const
 {
     auto const& info = control_info_[control_index];
+    if (info.is_text()) {
+        return true;
+    }
     bool fits = true;
     for (std::uint16_t v = 0; v < info.count; ++v) {
         auto const bound = aem_.binding.resolve(AemRef{0, DESCRIPTOR_CONTROL, control_index, v});
@@ -578,6 +585,12 @@ void GalaxyProxy::apply_southbound_matrix_cell(std::uint16_t matrix_index, std::
     store_mirrored(AEM_COMMAND_SET_MATRIX, nanoavb::DescriptorId{{0, DESCRIPTOR_MATRIX, matrix_index}, 0}, region);
 }
 
+std::vector<std::uint8_t> GalaxyProxy::mirrored_text_value(std::uint16_t control_index) const
+{
+    auto const bound = aem_.binding.resolve(AemRef{0, DESCRIPTOR_CONTROL, control_index, 0});
+    return controlplane::text_control_value(bound ? std::string_view{mirror_.value_of(*bound)} : std::string_view{});
+}
+
 std::vector<std::uint8_t> GalaxyProxy::mirrored_number_values(std::uint16_t control_index) const
 {
     auto const& info = control_info_[control_index];
@@ -593,7 +606,8 @@ std::vector<std::uint8_t> GalaxyProxy::mirrored_number_values(std::uint16_t cont
 
 void GalaxyProxy::apply_southbound_control(std::uint16_t control_index)
 {
-    auto const values = mirrored_number_values(control_index);
+    auto const values =
+        control_info_[control_index].is_text() ? mirrored_text_value(control_index) : mirrored_number_values(control_index);
     store_mirrored(AEM_COMMAND_SET_CONTROL, nanoavb::DescriptorId{{0, DESCRIPTOR_CONTROL, control_index}, 0}, values);
 }
 

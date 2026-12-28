@@ -142,6 +142,9 @@ class GalaxyProxy
         std::uint16_t count = 0;
         std::size_t element_size = 0;
         bool read_only = false;
+
+        /// A UTF-8 control: its one value is text and has no element size.
+        [[nodiscard]] bool is_text() const noexcept { return value_type == atdecc::aem::CONTROL_UTF8; }
     };
 
     /// Fills control_info_ from the model's CONTROL descriptors.
@@ -155,9 +158,9 @@ class GalaxyProxy
 
     std::uint8_t on_northbound_control(std::uint16_t control_index, std::span<std::uint8_t const> values);
     /// The status that refuses a northbound write of @p values to control
-    /// @p control_index before any value of it is read: no such control, or
-    /// fewer octets than the control's values take. AEM_STATUS_SUCCESS when
-    /// the values may be read.
+    /// @p control_index before any value of it is read: no such control, a
+    /// text control, or fewer octets than the control's values take.
+    /// AEM_STATUS_SUCCESS when the values may be read.
     std::uint8_t northbound_write_refusal(std::uint16_t control_index, std::span<std::uint8_t const> values) const;
     /// True when the mirrored value of point @p h is a number an element
     /// of type @p value_type holds.
@@ -165,13 +168,15 @@ class GalaxyProxy
     /// True when every mirrored value of control @p control_index is a
     /// number the control's element type holds. A control with a value
     /// that is none keeps what it last stored: the device's report of it
-    /// is taken not to have happened.
+    /// is taken not to have happened. Any text fits a text control.
     bool mirrored_control_fits(std::uint16_t control_index) const;
     /// The same for cell @p cell of matrix @p matrix_index.
     bool mirrored_cell_fits(std::uint16_t matrix_index, std::uint16_t cell) const;
     std::uint8_t on_northbound_matrix(std::uint16_t matrix_index, nanoavb::DescriptorStorageHandler::MatrixWrite const& w);
     std::uint8_t on_northbound_selector(std::uint16_t selector_index, atdecc::aem::SignalSource const& source);
     bool send_southbound_set(controlplane::ControlPointId h, double value);
+    /// The text mirrored for control @p control_index as a UTF-8 control's value.
+    std::vector<std::uint8_t> mirrored_text_value(std::uint16_t control_index) const;
     /// Every value mirrored for control @p control_index, encoded one after another.
     std::vector<std::uint8_t> mirrored_number_values(std::uint16_t control_index) const;
     /// Stores @p value, what a @p command_type command carries after the

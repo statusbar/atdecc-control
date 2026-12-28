@@ -8,6 +8,7 @@
 
 #include "statusbar/atdecc/atdecc_aecp_aem.hpp"
 #include "statusbar/atdecc/atdecc_aem_control_values.hpp"
+#include "statusbar/controlplane/controlplane_text.hpp"
 #include "statusbar/galaxy_proxy/galaxy_proxy.hpp"
 #include "statusbar/test/test.hpp"
 
@@ -631,6 +632,52 @@ TEST(galaxy_proxy, a_report_the_wire_type_cannot_hold_leaves_the_served_value_as
     // The next good report is served.
     report("-7.5", "-5");
     EXPECT_EQ(served(), -7.5f);
+}
+
+// The log message is the model's one text control: a controller reads the
+// device's text, and has nothing to read before the device has reported it.
+TEST(galaxy_proxy, the_device_s_log_message_is_served_as_its_text)
+{
+    FakeGalaxy fake;
+    EXPECT_TRUE(fake.start());
+    GalaxyProxyConfig config;
+    config.galaxy_host = "127.0.0.1";
+    config.galaxy_port = fake.port;
+    config.galaxy_entity_id = 0x001cabfffe00c8f0ull;
+    GalaxyProxy proxy(config);
+    EXPECT_TRUE(proxy.connect_southbound());
+    std::uint64_t now = 1;
+    fake.wait_for_command("/status/.*");
+
+    auto const log = *proxy.ns().adaptor.resolve("/status/log_message");
+    nanoavb::DescriptorId const id{{0, DESCRIPTOR_CONTROL, proxy.aem().binding.address_of(log).descriptor_index}, 0};
+    auto const served = [&] {
+        std::array<std::uint8_t, 512> out{};
+        auto const n = proxy.handler().on_get_descriptor_value(AEM_COMMAND_GET_CONTROL, id, {}, out);
+        return std::string(out.begin(), out.begin() + long(n));
+    };
+    auto const report = [&](std::string const& text) {
+        fake.push("/status/log_message='" + text + "'");
+        for (int i = 0; (i < 50) && (proxy.mirror().value_of(log) != text); ++i) {
+            proxy.poll(100, now++);
+        }
+        EXPECT_TRUE(proxy.mirror().value_of(log) == text);
+    };
+
+    EXPECT_TRUE(served().empty());
+    std::string const line = "TIME=\"2026-12-28T05:21:09\" ERR_MJR=0 PRI=6 STR=\"Compass connected\"";
+    report(line);
+    EXPECT_TRUE(served() == line + std::string(1, '\0'));
+    // A line longer than a control's value is served as its start.
+    std::string const long_line = "STR=\"" + std::string(400, 'x') + "\"";
+    report(long_line);
+    EXPECT_TRUE(served() == long_line.substr(0, controlplane::TEXT_CONTROL_OCTETS - 1) + std::string(1, '\0'));
+
+    // The text is the device's: a write is refused, whatever its length.
+    auto const text = controlplane::text_control_value("mine");
+    EXPECT_EQ(proxy.handler().on_set_descriptor_value(AEM_COMMAND_SET_CONTROL, id, text), AEM_STATUS_NOT_SUPPORTED);
+    EXPECT_EQ(proxy.handler().on_set_descriptor_value(AEM_COMMAND_SET_CONTROL, id, {}), AEM_STATUS_NOT_SUPPORTED);
+    EXPECT_EQ(proxy.southbound_set_count(), 0u);
 }
 
 TEST_MAIN(statusbar_galaxy_proxy, galaxy_proxy_loopback_functional_test)
