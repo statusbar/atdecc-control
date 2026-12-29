@@ -6,6 +6,7 @@ statusbar_add_module(
   nadia_proxy
   SOURCES
   nadia_aem_model.cpp
+  nadia_control_write.cpp
   nadia_proxy.cpp
   DEPS
   statusbar-controlplane_devices
@@ -13,6 +14,7 @@ statusbar_add_module(
   statusbar::nanoavb
   TESTS
   nadia_aem_model_test.cpp
+  nadia_control_write_test.cpp
   FUNCTIONAL_TESTS
   nadia_proxy_loopback_functional_test.cpp)
 

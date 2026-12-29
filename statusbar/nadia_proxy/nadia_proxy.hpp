@@ -7,6 +7,7 @@
 #include "statusbar/controlplane_devices/nadia_ascii.hpp"
 #include "statusbar/controlplane_devices/nadia_mirror.hpp"
 #include "statusbar/nadia_proxy/nadia_aem_model.hpp"
+#include "statusbar/nadia_proxy/nadia_control_write.hpp"
 #include "statusbar/nadia_proxy/nadia_proxy_handler.hpp"
 #include "statusbar/nanoavb/nanoavb_aem_descriptor_storage_handler.hpp"
 #include "statusbar/sm/sm_core.hpp"
@@ -121,17 +122,12 @@ class NadiaProxy
     static Boot* make_boot(controlplane_devices::NadiaShape const& shape);
     NadiaProxy(NadiaProxyConfig config, Boot boot);
 
-    struct ControlInfo
-    {
-        std::uint16_t value_type = 0;  ///< masked CONTROL_* family value
-        std::uint16_t count = 0;
-        std::size_t element_size = 0;
-        bool read_only = false;
-        bool utf8 = false;
-    };
-
     bool send_southbound_set(controlplane::ControlPointId h, double value);
     bool send_southbound_text(controlplane::ControlPointId h, std::string_view text);
+    /// The two kinds of on_northbound_control(): the text of a UTF-8
+    /// control, and the values of any other. Each gives the AEM status.
+    std::uint8_t write_text(ControlInfo const& info, std::span<std::uint8_t const> values);
+    std::uint8_t write_numbers(ControlInfo const& info, std::span<std::uint8_t const> values);
     void notify_control(std::uint16_t control_index);
 
     NadiaProxyConfig config_;

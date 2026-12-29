@@ -14,7 +14,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <utility>
 
 namespace statusbar::nadia_proxy {
 
@@ -83,32 +82,6 @@ bool same_value(NadiaValueKind kind, double mirrored, double requested)
         return float(mirrored) == float(requested);
     }
     return mirrored == requested;
-}
-
-double decode_element(std::uint16_t value_type, std::span<std::uint8_t const> bytes)
-{
-    switch (value_type) {
-        case CONTROL_LINEAR_FLOAT:
-        case CONTROL_ARRAY_FLOAT: {
-            std::array<std::uint8_t, 4> b{};
-            std::memcpy(b.data(), bytes.data(), 4);
-            return double(detail::decode_linear_field<float>(b));
-        }
-        case CONTROL_LINEAR_INT32:
-        case CONTROL_ARRAY_INT32: {
-            std::array<std::uint8_t, 4> b{};
-            std::memcpy(b.data(), bytes.data(), 4);
-            return double(detail::decode_linear_field<std::int32_t>(b));
-        }
-        case CONTROL_LINEAR_INT64:
-        case CONTROL_ARRAY_INT64: {
-            std::array<std::uint8_t, 8> b{};
-            std::memcpy(b.data(), bytes.data(), 8);
-            return double(detail::decode_linear_field<std::int64_t>(b));
-        }
-        default:
-            return double(bytes[0]);
-    }
 }
 
 /// True when control element type @p value_type carries @p wire: the cast
@@ -180,11 +153,6 @@ std::optional<double> mirrored_wire(controlplane_devices::NadiaMirror const& mir
     return element_fits(value_type, wire) ? std::optional<double>{wire} : std::nullopt;
 }
 
-double wire_to_schema(NadiaValueKind kind, double wire)
-{
-    return kind == NadiaValueKind::boolean ? (wire != 0.0 ? 1.0 : 0.0) : wire;
-}
-
 /// What a UTF-8 control serves: the text mirrored for @p bound, or no text
 /// when nothing is bound or nothing has been mirrored yet.
 std::vector<std::uint8_t> utf8_control_value(controlplane_devices::NadiaMirror const& mirror, std::optional<ControlPointId> bound)
@@ -215,20 +183,6 @@ void copy_authored_field(NadiaAemModel const& aem, std::uint16_t control_index, 
             break;
         }
     }
-}
-
-/// True when the model gives @p h a range and @p schema lies outside it.
-bool outside_authored_range(controlplane::Model const& m, ControlPointId h, double schema)
-{
-    return (m.min(h) < m.max(h)) && ((schema < m.min(h)) || (schema > m.max(h)));
-}
-
-/// True when a controller may set @p h to @p schema: a finite number, in
-/// the range the model gives the point. A NaN is asked about first, since
-/// it compares as outside no range.
-bool may_be_set_to(controlplane::Model const& m, ControlPointId h, double schema)
-{
-    return std::isfinite(schema) && (!outside_authored_range(m, h, schema));
 }
 
 }  // namespace
@@ -267,19 +221,10 @@ NadiaProxy::NadiaProxy(NadiaProxyConfig config, Boot boot)
         if (d.descriptor_type != DESCRIPTOR_CONTROL) {
             continue;
         }
-        DescriptorControl c;
-        span_load_padded(c, d.bytes);
-        auto bits = unpack_control_value_type(std::uint16_t(c.control_value_type.get()));
         if (control_info_.size() <= d.descriptor_index) {
             control_info_.resize(d.descriptor_index + 1u);
         }
-        control_info_[d.descriptor_index] = {
-            bits.value_type,
-            std::uint16_t(c.number_of_values.get()),
-            bits.value_type == CONTROL_UTF8 ? std::size_t(0) : control_value_element_size(bits.value_type),
-            bits.read_only,
-            bits.value_type == CONTROL_UTF8,
-        };
+        control_info_[d.descriptor_index] = control_info_of(d);
     }
     dirty_controls_.assign(control_info_.size(), false);
 
@@ -411,7 +356,7 @@ bool NadiaProxy::send_southbound_text(ControlPointId h, std::string_view text)
 }
 
 std::uint8_t NadiaProxy::on_northbound_control(std::uint16_t control_index, std::span<std::uint8_t const> values)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+{
     if (control_index >= control_info_.size()) {
         return AEM_STATUS_NO_SUCH_DESCRIPTOR;
     }
@@ -419,52 +364,39 @@ std::uint8_t NadiaProxy::on_northbound_control(std::uint16_t control_index, std:
     if (info.read_only) {
         return AEM_STATUS_NOT_SUPPORTED;
     }
-    auto const& ns = mirror_.ns();
+    return info.utf8 ? write_text(info, values) : write_numbers(info, values);
+}
 
-    if (info.utf8) {
-        auto bound = aem_.binding.resolve(AemRef{0, DESCRIPTOR_CONTROL, control_index, 0});
-        if (!bound) {
-            return AEM_STATUS_NOT_SUPPORTED;
-        }
-        std::string_view text(reinterpret_cast<char const*>(values.data()), values.size());
-        if (auto nul = text.find('\0'); nul != std::string_view::npos) {
-            text = text.substr(0, nul);
-        }
-        if ((text.find('\n') != std::string_view::npos) || (text.find('\r') != std::string_view::npos)) {
-            return AEM_STATUS_BAD_ARGUMENTS;  // a line break would split the command
-        }
-        return send_southbound_text(*bound, text) ? AEM_STATUS_SUCCESS : AEM_STATUS_NOT_SUPPORTED;
+std::uint8_t NadiaProxy::write_text(ControlInfo const& info, std::span<std::uint8_t const> values)
+{
+    auto const bound = aem_.binding.resolve(AemRef{0, DESCRIPTOR_CONTROL, info.index, 0});
+    if (!bound) {
+        return AEM_STATUS_NOT_SUPPORTED;
     }
-
-    if (values.size() < (std::size_t(info.count) * info.element_size)) {
+    auto const text = control_text(values);
+    if (!text) {
         return AEM_STATUS_BAD_ARGUMENTS;
     }
-    // Every value is looked at before the first is sent: a write that is
-    // refused has changed nothing on the device.
-    std::vector<std::pair<ControlPointId, double>> writes;
-    for (std::uint16_t v = 0; v < info.count; ++v) {
-        auto bound = aem_.binding.resolve(AemRef{0, DESCRIPTOR_CONTROL, control_index, v});
-        if (!bound) {
-            continue;
-        }
-        auto wire = decode_element(info.value_type, values.subspan(std::size_t(v) * info.element_size, info.element_size));
-        auto const schema = wire_to_schema(ns.kinds[*bound], wire);
-        if (!may_be_set_to(*ns.model, *bound, schema)) {
-            return AEM_STATUS_BAD_ARGUMENTS;
-        }
-        writes.emplace_back(*bound, schema);
+    return send_southbound_text(*bound, *text) ? AEM_STATUS_SUCCESS : AEM_STATUS_NOT_SUPPORTED;
+}
+
+std::uint8_t NadiaProxy::write_numbers(ControlInfo const& info, std::span<std::uint8_t const> values)
+{
+    auto const writes = numeric_control_writes(aem_.binding, mirror_.ns(), info, values);
+    if (!writes) {
+        return writes.error();
     }
-    for (auto const& [point, value] : writes) {
-        if (!send_southbound_set(point, value)) {
+    for (auto const& write : *writes) {
+        if (!send_southbound_set(write.point, write.value)) {
             return AEM_STATUS_NOT_SUPPORTED;
         }
     }
     // Other controllers learn of the change from the device's report; a
     // Core that does not echo its own connection's sets would leave them
     // stale, so fan out the optimistic mirror state now as well.
-    if (!dirty_controls_[control_index]) {
-        dirty_controls_[control_index] = true;
-        dirty_list_.push_back(control_index);
+    if (!dirty_controls_[info.index]) {
+        dirty_controls_[info.index] = true;
+        dirty_list_.push_back(info.index);
     }
     return AEM_STATUS_SUCCESS;
 }
