@@ -274,6 +274,44 @@ TEST(galaxy_aem_model, every_point_with_a_descriptor_has_a_scalar_default)
     }
 }
 
+// The proxy sends the values of a SET_CONTROL one after another. The storage
+// handler has looked at every value by then, so a read-only point among those
+// of a control a controller may write is what would stop it half way.
+TEST(galaxy_aem_model, a_control_a_controller_may_write_holds_no_read_only_point)
+{
+    auto const& m = model();
+    std::size_t looked_at = 0;
+    for (auto const& d : m.descriptors) {
+        if (d.descriptor_type != DESCRIPTOR_CONTROL) {
+            continue;
+        }
+        DescriptorControl c{};
+        span_load_padded(c, d.bytes);
+        if (unpack_control_value_type(std::uint16_t(c.control_value_type.get())).read_only) {
+            continue;
+        }
+        for (std::uint16_t v = 0; v < c.number_of_values.get(); ++v) {
+            auto const bound = m.binding.resolve({0, DESCRIPTOR_CONTROL, d.descriptor_index, v});
+            // A write to the active snapshot's id is a recall, not a set.
+            bool const set = bound && (ns().adaptor.address_of(*bound) != "/project/snapshot/active/id");
+            EXPECT_FALSE(set && ns().model->read_only(*bound));
+            looked_at += set ? 1 : 0;
+        }
+    }
+    EXPECT_TRUE(looked_at > 0);
+}
+
+// The same for a SET_MATRIX, which stops at a cell bound to no point.
+TEST(galaxy_aem_model, every_cell_of_every_matrix_is_bound)
+{
+    auto const& m = model();
+    for (std::uint16_t matrix = 0; matrix < m.count_of(DESCRIPTOR_MATRIX); ++matrix) {
+        for (std::uint16_t cell = 0; cell < 512; ++cell) {
+            EXPECT_TRUE(m.binding.resolve({0, DESCRIPTOR_MATRIX, matrix, cell}).has_value());
+        }
+    }
+}
+
 //
 // Test Runner
 //
