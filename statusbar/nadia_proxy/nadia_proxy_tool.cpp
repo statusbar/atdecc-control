@@ -27,6 +27,7 @@
 #include "statusbar/itc/itc_stop_token.hpp"
 #include "statusbar/nadia_proxy/nadia_proxy.hpp"
 #include "statusbar/nanoavb/nanoavb_controller.hpp"
+#include "statusbar/net/net_message_reactor.hpp"
 #include "statusbar/net/net_rawnet.hpp"
 #include "statusbar/text/text_number.hpp"
 
@@ -82,8 +83,8 @@ bool entity_id_in_use(std::string const& interface_name, std::uint64_t id_bits)
     };
     controller.set_callbacks(std::move(callbacks));
     // A tool's start is the edge: it reads the clock and tells the controller.
-    controller.start(sm::Clock::now());
-    controller.discover(id, sm::Clock::now());
+    controller.start(statusbar::net::read_told_time());
+    controller.discover(id, statusbar::net::read_told_time());
 
     std::array<std::uint8_t, 2048> buf{};
     auto const deadline = now_ns() + 2'500'000'000ull;
@@ -301,7 +302,7 @@ int main(int argc, char** argv)
     fprintf(stderr, "southbound connected; state requested\n");
 
     net::MessageReactor reactor{stop, net::monotonic_ns, 10};
-    if (auto st = proxy.start(reactor, interface_name, sm::Clock::now()); !st) {
+    if (auto st = proxy.start(reactor, interface_name, statusbar::net::read_told_time()); !st) {
         fprintf(stderr, "control plane start failed on %s\n", interface_name.c_str());
         return 1;
     }

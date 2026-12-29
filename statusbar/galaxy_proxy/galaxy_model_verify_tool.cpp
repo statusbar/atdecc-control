@@ -136,8 +136,8 @@ class Crawler : public net::Pollable
     {
         controller_.set_callbacks(controller_callbacks());
         // A tool's start is the edge: it reads the clock and tells the controller.
-        controller_.start(sm::Clock::now());
-        controller_.discover(target_, sm::Clock::now());
+        controller_.start(statusbar::net::read_told_time());
+        controller_.discover(target_, statusbar::net::read_told_time());
     }
 
     [[nodiscard]] int fd() const noexcept override { return context_.fd(); }
