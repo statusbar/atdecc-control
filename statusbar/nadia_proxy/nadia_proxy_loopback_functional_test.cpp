@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <csignal>
 #include <limits>
 #include <mutex>
 #include <string>
@@ -53,6 +54,9 @@ struct FakeNadia
 
     bool start()
     {
+        // The proxy may close its end while a reply is being written. The proxy
+        // programs ignore SIGPIPE too.
+        (void)std::signal(SIGPIPE, SIG_IGN);
         listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
