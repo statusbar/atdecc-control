@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -528,6 +529,29 @@ TEST(nadia_proxy, a_write_with_one_value_out_of_range_sends_none_of_them)
 
     EXPECT_EQ(proxy.on_northbound_control(row, float_values({-6.f, -7.f})), AEM_STATUS_SUCCESS);
     EXPECT_EQ(proxy.southbound_set_count(), 2u);
+}
+
+// A float control's octets can hold a NaN or an infinity. Neither is a level
+// the device can be set to, and a NaN lies outside no range.
+TEST(nadia_proxy, a_write_of_no_finite_number_is_refused)
+{
+    FakeNadia fake;
+    EXPECT_TRUE(fake.start());
+    NadiaProxyConfig config;
+    config.nadia_host = "127.0.0.1";
+    config.nadia_port = fake.port;
+    config.nadia_entity_id = 0x000732fffe959361ull;
+    config.shape = small_shape();
+    NadiaProxy proxy(config);
+    EXPECT_TRUE(proxy.connect_southbound());
+
+    auto const level = proxy.aem().binding.address_of(*proxy.ns().resolve_path("/input/1/level")).descriptor_index;
+    constexpr float NOT_A_NUMBER = std::numeric_limits<float>::quiet_NaN();
+    constexpr float INFINITE = std::numeric_limits<float>::infinity();
+    EXPECT_EQ(proxy.on_northbound_control(level, float_values({NOT_A_NUMBER})), AEM_STATUS_BAD_ARGUMENTS);
+    EXPECT_EQ(proxy.on_northbound_control(level, float_values({INFINITE})), AEM_STATUS_BAD_ARGUMENTS);
+    EXPECT_EQ(proxy.on_northbound_control(level, float_values({-INFINITE})), AEM_STATUS_BAD_ARGUMENTS);
+    EXPECT_EQ(proxy.southbound_set_count(), 0u);
 }
 
 TEST_MAIN(statusbar_nadia_proxy, nadia_proxy_loopback_functional_test)

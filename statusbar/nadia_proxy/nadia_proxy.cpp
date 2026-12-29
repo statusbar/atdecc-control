@@ -223,6 +223,14 @@ bool outside_authored_range(controlplane::Model const& m, ControlPointId h, doub
     return (m.min(h) < m.max(h)) && ((schema < m.min(h)) || (schema > m.max(h)));
 }
 
+/// True when a controller may set @p h to @p schema: a finite number, in
+/// the range the model gives the point. A NaN is asked about first, since
+/// it compares as outside no range.
+bool may_be_set_to(controlplane::Model const& m, ControlPointId h, double schema)
+{
+    return std::isfinite(schema) && (!outside_authored_range(m, h, schema));
+}
+
 }  // namespace
 
 struct NadiaProxy::Boot
@@ -441,7 +449,7 @@ std::uint8_t NadiaProxy::on_northbound_control(std::uint16_t control_index, std:
         }
         auto wire = decode_element(info.value_type, values.subspan(std::size_t(v) * info.element_size, info.element_size));
         auto const schema = wire_to_schema(ns.kinds[*bound], wire);
-        if (outside_authored_range(*ns.model, *bound, schema)) {
+        if (!may_be_set_to(*ns.model, *bound, schema)) {
             return AEM_STATUS_BAD_ARGUMENTS;
         }
         writes.emplace_back(*bound, schema);
