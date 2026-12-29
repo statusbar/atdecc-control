@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 namespace statusbar::nadia_proxy {
 
@@ -430,6 +431,9 @@ std::uint8_t NadiaProxy::on_northbound_control(std::uint16_t control_index, std:
     if (values.size() < (std::size_t(info.count) * info.element_size)) {
         return AEM_STATUS_BAD_ARGUMENTS;
     }
+    // Every value is looked at before the first is sent: a write that is
+    // refused has changed nothing on the device.
+    std::vector<std::pair<ControlPointId, double>> writes;
     for (std::uint16_t v = 0; v < info.count; ++v) {
         auto bound = aem_.binding.resolve(AemRef{0, DESCRIPTOR_CONTROL, control_index, v});
         if (!bound) {
@@ -440,7 +444,10 @@ std::uint8_t NadiaProxy::on_northbound_control(std::uint16_t control_index, std:
         if (outside_authored_range(*ns.model, *bound, schema)) {
             return AEM_STATUS_BAD_ARGUMENTS;
         }
-        if (!send_southbound_set(*bound, schema)) {
+        writes.emplace_back(*bound, schema);
+    }
+    for (auto const& [point, value] : writes) {
+        if (!send_southbound_set(point, value)) {
             return AEM_STATUS_NOT_SUPPORTED;
         }
     }

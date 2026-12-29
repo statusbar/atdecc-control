@@ -504,4 +504,30 @@ TEST(nadia_proxy, a_report_the_wire_type_cannot_hold_is_served_as_unreported)
     EXPECT_EQ(detail::decode_linear_field<std::int64_t>(b), std::int64_t(2000000));
 }
 
+// A crosspoint row is one control of several values. When the device cannot
+// take one of them the controller is told so, and none of the row has gone
+// to the device.
+TEST(nadia_proxy, a_write_with_one_value_out_of_range_sends_none_of_them)
+{
+    FakeNadia fake;
+    EXPECT_TRUE(fake.start());
+    NadiaProxyConfig config;
+    config.nadia_host = "127.0.0.1";
+    config.nadia_port = fake.port;
+    config.nadia_entity_id = 0x000732fffe959361ull;
+    config.shape = small_shape();
+    NadiaProxy proxy(config);
+    EXPECT_TRUE(proxy.connect_southbound());
+
+    auto const row = proxy.aem().binding.address_of(*proxy.ns().resolve_path("/input/1/bus/1/level")).descriptor_index;
+    auto const before = proxy.encode_control(row);
+    EXPECT_EQ(before.size(), 8u);
+    EXPECT_EQ(proxy.on_northbound_control(row, float_values({-6.f, 50.f})), AEM_STATUS_BAD_ARGUMENTS);
+    EXPECT_EQ(proxy.southbound_set_count(), 0u);
+    EXPECT_TRUE(proxy.encode_control(row) == before);
+
+    EXPECT_EQ(proxy.on_northbound_control(row, float_values({-6.f, -7.f})), AEM_STATUS_SUCCESS);
+    EXPECT_EQ(proxy.southbound_set_count(), 2u);
+}
+
 TEST_MAIN(statusbar_nadia_proxy, nadia_proxy_loopback_functional_test)
